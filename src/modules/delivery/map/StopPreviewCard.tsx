@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@components/ui';
 import type { RouteStopView } from '@core/api/routes';
@@ -109,98 +109,105 @@ export function StopPreviewCard({
         <Ionicons name="close" size={20} color={theme.colors.muted} />
       </Pressable>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityHint="Abre el detalle del envío"
-        onPress={onPressDetail}
-        style={({ pressed }) => [styles.body, pressed && styles.pressed]}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        bounces={false}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.iconCircle, { backgroundColor: visual.fill, borderColor: visual.ring }]}>
-          <Ionicons name={visual.icon} size={20} color={visual.iconColor} />
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Abre el detalle del envío"
+          onPress={onPressDetail}
+          style={({ pressed }) => [styles.body, pressed && styles.pressed]}
+        >
+          <View style={[styles.iconCircle, { backgroundColor: visual.fill, borderColor: visual.ring }]}>
+            <Ionicons name={visual.icon} size={20} color={visual.iconColor} />
+          </View>
 
-        <View style={styles.texts}>
-          <Text style={styles.address} numberOfLines={2}>
-            {formatStopAddress(stop)}
-          </Text>
-          {locality !== null ? (
-            <Text style={styles.locality} numberOfLines={1}>
-              {locality}
+          <View style={styles.texts}>
+            <Text style={styles.address} numberOfLines={2}>
+              {formatStopAddress(stop)}
             </Text>
-          ) : null}
-          <View style={styles.metaRow}>
-            <Text style={[styles.status, { color: statusColor(theme, kind) }]} numberOfLines={1}>
-              {stopStatusLabel(stop)}
-            </Text>
-            {typeLabel !== null ? <Text style={styles.metaDot}>·</Text> : null}
-            {typeLabel !== null ? (
-              <Text style={styles.meta} numberOfLines={1}>
-                {typeLabel}
+            {locality !== null ? (
+              <Text style={styles.locality} numberOfLines={1}>
+                {locality}
               </Text>
             ) : null}
-          </View>
-          {stop.deliveryWindow != null ? (
-            <View style={styles.windowRow}>
-              <Ionicons name="time-outline" size={14} color={theme.colors.primary} />
-              <Text style={styles.windowText} numberOfLines={1}>
-                {stop.deliveryWindow.label}
+            <View style={styles.metaRow}>
+              <Text style={[styles.status, { color: statusColor(theme, kind) }]} numberOfLines={1}>
+                {stopStatusLabel(stop)}
               </Text>
+              {typeLabel !== null ? <Text style={styles.metaDot}>·</Text> : null}
+              {typeLabel !== null ? (
+                <Text style={styles.meta} numberOfLines={1}>
+                  {typeLabel}
+                </Text>
+              ) : null}
             </View>
-          ) : null}
-          {stop.reference !== null ? (
-            <Text style={styles.reference} numberOfLines={2}>
-              {stop.reference}
+            {stop.deliveryWindow != null ? (
+              <View style={styles.windowRow}>
+                <Ionicons name="time-outline" size={14} color={theme.colors.primary} />
+                <Text style={styles.windowText} numberOfLines={1}>
+                  {stop.deliveryWindow.label}
+                </Text>
+              </View>
+            ) : null}
+            {stop.reference !== null ? (
+              <Text style={styles.reference} numberOfLines={2}>
+                {stop.reference}
+              </Text>
+            ) : null}
+            <Text style={styles.tracking} numberOfLines={1}>
+              {tracking !== null ? `${stopPositionLabel(stop)} · ${tracking}` : stopPositionLabel(stop)}
             </Text>
-          ) : null}
-          <Text style={styles.tracking} numberOfLines={1}>
-            {tracking !== null ? `${stopPositionLabel(stop)} · ${tracking}` : stopPositionLabel(stop)}
+            {stop.groupShipments !== undefined && stop.groupShipments.length === 1 ? (
+              <ChannelBadge channel={stop.groupShipments[0].channel} compact />
+            ) : null}
+          </View>
+        </Pressable>
+
+        {stop.locationConflict === true ? (
+          <Text style={styles.noCoords}>
+            Hay envíos con esta misma dirección marcados a más de 30 m entre sí: revisá el número antes de entregar.
           </Text>
-          {stop.groupShipments !== undefined && stop.groupShipments.length === 1 ? (
-            <ChannelBadge channel={stop.groupShipments[0].channel} compact />
-          ) : null}
-        </View>
-      </Pressable>
+        ) : null}
 
-      {stop.locationConflict === true ? (
-        <Text style={styles.noCoords}>
-          Hay envíos con esta misma dirección marcados a más de 30 m entre sí: revisá el número antes de entregar.
-        </Text>
-      ) : null}
-
-      {stop.groupShipments !== undefined && stop.groupShipments.length > 0 ? (
-        <View style={styles.groupList} accessibilityLabel={`${stop.groupShipments.length} envíos en este punto`}>
-          {stop.groupShipments.map((g) => {
-            const flex = g.channel.operator === 'mercadolibre_flex';
-            const status = flex && g.externalStatus !== null
-              ? `ML: ${g.externalStatus}`
-              : formatDriverShipmentStatusLabel(g.statusCode ?? '');
-            return (
-              <Pressable
-                key={g.shipmentId}
-                accessibilityRole="button"
-                accessibilityLabel={`Envío ${g.tracking ?? ''}, ${g.channel.label}, ${status}`}
-                onPress={() => onPressShipment?.(g.shipmentId)}
-                style={({ pressed }) => [styles.groupRow, pressed && styles.pressed]}
-              >
-                <View style={styles.groupRowTexts}>
-                  <Text style={[styles.groupTracking, g.isFinal && styles.groupTrackingDone]} numberOfLines={1}>
-                    {g.tracking ?? 'Sin tracking'}
-                    {g.addressLine2 !== null ? ` · ${g.addressLine2}` : ''}
-                  </Text>
-                  <Text style={styles.groupStatus} numberOfLines={1}>{status}</Text>
-                  {/* Tipo de tarea, quién recibe y desde cuándo está así. */}
-                  <Text style={styles.groupStatus} numberOfLines={2}>
-                    {[g.taskKindLabel, g.recipientName != null ? `Recibe: ${g.recipientName}` : null, formatLastUpdate(g.lastStatusAt)]
-                      .filter((part): part is string => part != null && part !== '')
-                      .join(' · ')}
-                  </Text>
-                </View>
-                <ChannelBadge channel={g.channel} compact />
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
+        {stop.groupShipments !== undefined && stop.groupShipments.length > 0 ? (
+          <View style={styles.groupList} accessibilityLabel={`${stop.groupShipments.length} envíos en este punto`}>
+            {stop.groupShipments.map((g) => {
+              const flex = g.channel.operator === 'mercadolibre_flex';
+              const status = flex && g.externalStatus !== null
+                ? `ML: ${g.externalStatus}`
+                : formatDriverShipmentStatusLabel(g.statusCode ?? '');
+              return (
+                <Pressable
+                  key={g.shipmentId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Envío ${g.tracking ?? ''}, ${g.channel.label}, ${status}`}
+                  onPress={() => onPressShipment?.(g.shipmentId)}
+                  style={({ pressed }) => [styles.groupRow, pressed && styles.pressed]}
+                >
+                  <View style={styles.groupRowTexts}>
+                    <Text style={[styles.groupTracking, g.isFinal && styles.groupTrackingDone]} numberOfLines={1}>
+                      {g.tracking ?? 'Sin tracking'}
+                      {g.addressLine2 !== null ? ` · ${g.addressLine2}` : ''}
+                    </Text>
+                    <Text style={styles.groupStatus} numberOfLines={1}>{status}</Text>
+                    {/* Tipo de tarea, quién recibe y desde cuándo está así. */}
+                    <Text style={styles.groupStatus} numberOfLines={2}>
+                      {[g.taskKindLabel, g.recipientName != null ? `Recibe: ${g.recipientName}` : null, formatLastUpdate(g.lastStatusAt)]
+                        .filter((part): part is string => part != null && part !== '')
+                        .join(' · ')}
+                    </Text>
+                  </View>
+                  <ChannelBadge channel={g.channel} compact />
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </ScrollView>
 
       {/*
         Dos filas, no tres botones en una: a 360 dp los tres no entran y
@@ -276,6 +283,13 @@ export function StopPreviewCard({
 function createStyles(t: AppTheme) {
   const { colors, spacing, typography, motion, touch } = t;
   return StyleSheet.create({
+    scroll: {
+      flexGrow: 0,
+      flexShrink: 1,
+    },
+    scrollContent: {
+      paddingBottom: spacing.xs,
+    },
     groupList: {
       marginTop: spacing.sm,
       gap: spacing.sm,
@@ -306,6 +320,17 @@ function createStyles(t: AppTheme) {
       color: colors.muted,
     },
     card: {
+      // Hoja inferior, igual que la barra "Siguiente" y la de iniciar ruta.
+      // Sin esto quedaba en el flujo normal de un contenedor cuyo mapa es
+      // `absoluteFill` —o sea, sin alto— y la ficha aparecía pegada al header,
+      // arriba: el chofer tocaba un pin y no veía nada donde estaba mirando.
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      // Crece hacia arriba con el contenido, pero nunca tapa el mapa entero:
+      // un punto con muchos envíos se desplaza adentro.
+      maxHeight: '75%',
       backgroundColor: colors.surface,
       borderTopLeftRadius: spacing.radiusCard,
       borderTopRightRadius: spacing.radiusCard,
