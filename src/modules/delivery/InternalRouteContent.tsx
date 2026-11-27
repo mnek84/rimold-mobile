@@ -465,7 +465,25 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
           showsMyLocationButton={false}
           showsCompass={false}
           toolbarEnabled={false}
-          onPress={() => setSelectedStopId(null)}
+          onPress={(e) => {
+            // Tocar el mapa vacío cierra la ficha. Tocar una chincheta, no.
+            //
+            // En Fabric los dos `onPress` son eventos que BURBUJEAN
+            // (`MarkerPressEventHandler` y `MapPressEventHandler` son los dos
+            // `BubblingEventHandler` en las specs de react-native-maps), así
+            // que el toque sobre un marcador dispara también este handler:
+            // la parada se seleccionaba y se deseleccionaba en el mismo batch
+            // y el chofer veía que no pasaba nada.
+            //
+            // El nativo distingue los dos casos: `press` para el mapa,
+            // `marker-press` para la chincheta. En iOS un toque del mapa viaja
+            // sin `action`, por eso se acepta también cuando falta.
+            const { action } = e.nativeEvent;
+            if (action != null && action !== 'press') {
+              return;
+            }
+            setSelectedStopId(null);
+          }}
         >
           {polylineCoords.length >= 2 ? (
             <Polyline
