@@ -1,26 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { Marker } from '@maplibre/maplibre-react-native';
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Marker } from 'react-native-maps';
 
 import type { RouteStopView } from '@core/api/routes';
+import { toLngLat } from '@core/geo/coordinates';
 import { useTheme, type AppTheme } from '@theme';
 
-import { stopVisualKind, stopVisualStyle, type StopVisualKind } from './stopPresentation';
+import { stopVisualKind, stopVisualStyle } from './stopPresentation';
 
 const BASE_SIZE = 34;
 const SELECTED_SIZE = 46;
-
-/**
- * Ventana en la que el marcador se deja re-rasterizar.
- *
- * `tracksViewChanges` en `true` hace que react-native-maps vuelva a convertir
- * la vista en bitmap en cada frame, por marcador: con 45 paradas el mapa deja
- * de responder al arrastre. En `false` desde el arranque, en cambio, Android
- * dibuja el marcador vacío porque la tipografía de íconos todavía no cargó.
- * La solución es dejarlo prendido sólo hasta que el contenido se asentó.
- */
-const TRACK_WINDOW_MS = 400;
 
 type Props = {
   stop: RouteStopView & { latitude: number; longitude: number };
@@ -28,14 +18,20 @@ type Props = {
   onPress: (stopId: string) => void;
 };
 
-/** zIndex por estado: lo pendiente y lo seleccionado se dibujan encima de lo cerrado. */
-function markerZIndex(kind: StopVisualKind, selected: boolean): number {
-  if (selected) return 100;
-  if (kind === 'active') return 60;
-  if (kind === 'pending') return 40;
-  return 10;
-}
-
+/**
+ * El pin de una parada.
+ *
+ * Es una vista de React de verdad: MapLibre la posiciona sobre la proyección
+ * del mapa en vez de rasterizarla. La versión anterior, sobre react-native-maps,
+ * necesitaba `tracksViewChanges` con una ventana de 400 ms —prendido convertía
+ * cada marcador en bitmap en cada frame y con 45 paradas el mapa dejaba de
+ * responder al arrastre; apagado de entrada Android dibujaba el pin vacío
+ * porque la tipografía de íconos no había cargado—. Acá no hay paso de bitmap,
+ * así que no hay nada que sincronizar.
+ *
+ * El orden de dibujo tampoco se declara acá: `Marker` no tiene `zIndex`, lo
+ * decide el orden de render y lo resuelve quien arma la lista.
+ */
 function StopMarkerComponent({ stop, selected, onPress }: Props) {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -44,26 +40,15 @@ function StopMarkerComponent({ stop, selected, onPress }: Props) {
   const visual = stopVisualStyle(theme, kind, stop.addressTypeCode);
   const size = selected ? SELECTED_SIZE : BASE_SIZE;
 
-  // Clave de contenido: cambia sólo cuando el pin realmente se ve distinto.
   const count = stop.shipmentCount ?? 1;
   const hasFlex = stop.hasFlex === true;
   const hasWindow = stop.deliveryWindow != null;
-  const contentKey = `${kind}|${stop.addressTypeCode}|${selected ? 's' : 'u'}|${count}|${hasFlex ? 'f' : ''}|${hasWindow ? 'w' : ''}|${theme.scheme}`;
-  const [tracksViewChanges, setTracksViewChanges] = useState(true);
-
-  useEffect(() => {
-    setTracksViewChanges(true);
-    const timer = setTimeout(() => setTracksViewChanges(false), TRACK_WINDOW_MS);
-    return () => clearTimeout(timer);
-  }, [contentKey]);
 
   return (
     <Marker
-      identifier={stop.id}
-      coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
-      anchor={{ x: 0.5, y: 0.5 }}
-      zIndex={markerZIndex(kind, selected)}
-      tracksViewChanges={tracksViewChanges}
+      id={stop.id}
+      lngLat={toLngLat(stop)}
+      anchor="center"
       onPress={() => onPress(stop.id)}
     >
       <View

@@ -109,6 +109,6 @@ Animations limited to press feedback, toasts and native stack transitions.
   Apariencia switch. Use it to check both themes on a physical device without a backend or customer
   data. Source: `src/dev/DesignPreview.tsx`.
 - Reference captures: `docs/design-system/screenshots/` (`<scene>-light|dark.png`, `pair-<scene>.png`).
-  They were rendered through react-native-web, so the map is a placeholder (react-native-maps is
+  They were rendered through react-native-web, so the map is a placeholder (MapLibre Native is
   native-only) and the incident sheet clips slightly at the right edge — a web `position: fixed`
   artefact, not an app bug.

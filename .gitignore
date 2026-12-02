@@ -33,6 +33,7 @@ yarn-error.*
 # local env files
 .env*.local
 .env.production
+.env.development
 
 # Firebase / FCM V1 credentials — NUNCA commitear
 google-services.json

@@ -1,6 +1,6 @@
 import { useFocusEffect } from '@react-navigation/native';
 import axios from 'axios';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,7 +15,18 @@ import {
 import { useDriverDayStore, useSyncRejectionStore } from '@core/sync';
 import { useTheme, type AppTheme } from '@theme';
 
-import { InternalRouteContent } from './InternalRouteContent';
+import { NATIVE_MAP_AVAILABLE } from './map/mapRuntime';
+
+/**
+ * Diferido a propósito: `InternalRouteContent` importa MapLibre, que al
+ * evaluarse exige su módulo nativo. Con un `import` normal eso pasa al
+ * arrancar la app y, donde MapLibre no está (Expo Go, web), se cae TODA la
+ * app —incluidas las pantallas que no tienen mapa— antes del primer render.
+ * Así, el costo lo paga sólo esta pestaña y sólo donde el mapa existe.
+ */
+const InternalRouteContent = lazy(() =>
+  import('./InternalRouteContent').then((m) => ({ default: m.InternalRouteContent })),
+);
 
 /**
  * Bottom tab "Paradas" for drivers.
@@ -191,13 +202,36 @@ export function RouteMapTabScreen() {
     );
   }
 
+  // Sin MapLibre nativo (Expo Go, web) no hay mapa que dibujar, pero el resto
+  // de la app tiene que seguir abriéndose: se avisa qué falta y por qué.
+  if (!NATIVE_MAP_AVAILABLE) {
+    return (
+      <View style={[styles.empty, emptyPadding]}>
+        <Ionicons name="map-outline" size={48} color={theme.colors.muted} />
+        <Text style={styles.emptyTitle}>El mapa necesita una build nativa</Text>
+        <Text style={styles.emptySubtitle}>
+          MapLibre es código nativo y no está incluido en Expo Go. Abrí la app desde una build de
+          desarrollo o el APK para ver tus paradas en el mapa.
+        </Text>
+      </View>
+    );
+  }
+
   return (
-    <InternalRouteContent
-      route={route}
-      onRefresh={onRefresh}
-      hasInternalRoute={hasInternalRoute}
-      totals={totals}
-    />
+    <Suspense
+      fallback={
+        <View style={[styles.empty, emptyPadding]}>
+          <ActivityIndicator color={theme.colors.primary} />
+        </View>
+      }
+    >
+      <InternalRouteContent
+        route={route}
+        onRefresh={onRefresh}
+        hasInternalRoute={hasInternalRoute}
+        totals={totals}
+      />
+    </Suspense>
   );
 }
 

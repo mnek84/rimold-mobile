@@ -353,7 +353,7 @@ function RouteScene({
         onPressRefresh={noop}
         refreshing={false}
       />
-      {/* The real screen shows react-native-maps here (native only). */}
+      {/* The real screen shows the MapLibre map here (native only). */}
       <View style={styles.mapPlaceholder}>
         <Ionicons name="map-outline" size={40} color={theme.colors.muted} />
         <Text style={styles.mapPlaceholderText}>Mapa (nativo)</Text>

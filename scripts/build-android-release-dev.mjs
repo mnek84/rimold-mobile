@@ -164,15 +164,6 @@ function validateEnv() {
     );
   }
 
-  const mapsKey = env.GOOGLE_MAPS_ANDROID_API_KEY?.trim();
-  if (!mapsKey) {
-    fail(
-      'GOOGLE_MAPS_ANDROID_API_KEY es requerido en .env.development.\n' +
-        '  Sin esto, react-native-maps crashea al abrir un mapa/ruta en Android.\n' +
-        '  Podés reutilizar la key de producción restringida a com.logistica.mobile.',
-    );
-  }
-
   return env;
 }
 

@@ -120,6 +120,10 @@ export type Palette = {
    * Dark ink for map overlays (selected-pin ring, count badges). Same in both
    * themes on purpose: the tiles stay light, so `colors.text` (near-white in
    * dark mode) would vanish on them.
+   *
+   * "The tiles stay light" is a property of the configured map style, today
+   * OpenFreeMap Liberty (`@core/map/config`). Pointing that at a dark style
+   * would mean splitting these three tokens by scheme.
    */
   mapInk: string;
   mapInkOn: string;

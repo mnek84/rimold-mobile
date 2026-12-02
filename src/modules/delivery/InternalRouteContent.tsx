@@ -1,10 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
+import {
+  Camera,
+  GeoJSONSource,
+  Layer,
+  Map,
+  NativeUserLocation,
+  type CameraRef,
+} from '@maplibre/maplibre-react-native';
 import { useNavigation } from '@react-navigation/native';
 import axios from 'axios';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Polyline } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -18,7 +25,14 @@ import {
 import { createEventUuid } from '@core/sync';
 import { messageForShipmentListError } from '@core/api/userFacingErrors';
 import { showToast } from '@core/feedback/toastStore';
+import { toLngLat } from '@core/geo/coordinates';
 import { decodeOsrmPolyline } from '@core/geo/decodeOsrmPolyline';
+import {
+  FALLBACK_CENTER,
+  FALLBACK_ZOOM,
+  FIT_PADDING,
+  MAP_STYLE_URL,
+} from '@core/map/config';
 import { Button } from '@components/ui';
 import type { MainTabNav } from '@navigation/types';
 import { useTheme, type AppTheme } from '@theme';
@@ -39,6 +53,7 @@ import {
   hasCoordinates,
   isVisitedKind,
   stopVisualKind,
+  type StopVisualKind,
 } from './map/stopPresentation';
 
 type Props = {
@@ -74,15 +89,37 @@ function dispatchSummaryText(res: DispatchDayResult): string {
   return lines.join('\n');
 }
 
-/** Buenos Aires: sólo se usa si no hay ni una parada ni posición del equipo. */
-const FALLBACK_REGION = {
-  latitude: -34.6037,
-  longitude: -58.3816,
-  latitudeDelta: 0.12,
-  longitudeDelta: 0.12,
-};
+/**
+ * Orden de dibujo de los pines: lo pendiente y lo seleccionado van encima de
+ * lo cerrado.
+ *
+ * `Marker` no tiene `zIndex` —son vistas de Android sobre el mapa, y las
+ * últimas quedan arriba—, así que el orden se consigue ordenando la lista.
+ */
+function markerZIndex(kind: StopVisualKind, selected: boolean): number {
+  if (selected) return 100;
+  if (kind === 'active') return 60;
+  if (kind === 'pending') return 40;
+  return 10;
+}
 
-const FIT_PADDING = { top: 190, right: 64, bottom: 320, left: 64 };
+/** Caja que contiene a todos los puntos, en el orden [oeste, sur, este, norte] de MapLibre. */
+function boundsOf(points: [number, number][]): [number, number, number, number] | null {
+  if (points.length === 0) {
+    return null;
+  }
+  let west = points[0][0];
+  let east = points[0][0];
+  let south = points[0][1];
+  let north = points[0][1];
+  for (const [lng, lat] of points) {
+    if (lng < west) west = lng;
+    if (lng > east) east = lng;
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+  }
+  return [west, south, east, north];
+}
 
 function formatDrivingDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -117,7 +154,7 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
   const styles = useMemo(() => createStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<MainTabNav<'RutaMapa'>>();
-  const mapRef = useRef<MapView>(null);
+  const cameraRef = useRef<CameraRef>(null);
 
   // Sin ruta interna (sólo Flex) no hay "iniciada": se recuerda localmente que
   // el chofer ya despachó, para no seguir ofreciéndole el botón.
@@ -128,7 +165,7 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
   // devuelve el resumen guardado en vez de procesar dos veces.
   const dispatchKey = useRef<string | null>(null);
 
-  const [polylineCoords, setPolylineCoords] = useState<{ latitude: number; longitude: number }[]>([]);
+  const [polylineCoords, setPolylineCoords] = useState<[number, number][]>([]);
   const [durationSec, setDurationSec] = useState<number | null>(null);
   const [distanceM, setDistanceM] = useState<number | null>(null);
   const [busy, setBusy] = useState<RouteBusyAction | null>(null);
@@ -214,18 +251,15 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
     // La polilínea entra en la clave porque llega después del primer encuadre:
     // sin eso, el recorrido recién optimizado quedaba medio fuera de pantalla.
     const key = `${route.id}:${stopsWithCoords.length}:${polylineCoords.length > 0 ? 'p' : 'n'}`;
-    if (fittedKey.current === key || mapRef.current === null) {
+    if (fittedKey.current === key || cameraRef.current === null) {
       return;
     }
-    const coords = [
-      ...stopsWithCoords.map((s) => ({ latitude: s.latitude, longitude: s.longitude })),
-      ...polylineCoords,
-    ];
-    if (coords.length === 0) {
+    const bounds = boundsOf([...stopsWithCoords.map(toLngLat), ...polylineCoords]);
+    if (bounds === null) {
       return;
     }
     fittedKey.current = key;
-    mapRef.current.fitToCoordinates(coords, { edgePadding: FIT_PADDING, animated: true });
+    cameraRef.current.fitBounds(bounds, { padding: FIT_PADDING, duration: 500 });
   }, [route.id, stopsWithCoords, polylineCoords]);
 
   // Con la ruta ya en curso, la parada siguiente viene elegida: la ficha de
@@ -245,13 +279,10 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
     (stopId: string) => {
       setSelectedStopId(stopId);
       const stop = route.stops.find((s) => s.id === stopId);
-      if (stop === undefined || !hasCoordinates(stop) || mapRef.current === null) {
+      if (stop === undefined || !hasCoordinates(stop) || cameraRef.current === null) {
         return;
       }
-      mapRef.current.animateCamera(
-        { center: { latitude: stop.latitude, longitude: stop.longitude } },
-        { duration: 350 },
-      );
+      cameraRef.current.easeTo({ center: toLngLat(stop), duration: 350 });
     },
     [route.stops],
   );
@@ -389,16 +420,11 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      mapRef.current?.animateCamera(
-        {
-          center: {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          },
-          zoom: 15,
-        },
-        { duration: 400 },
-      );
+      cameraRef.current?.easeTo({
+        center: toLngLat(position.coords),
+        zoom: 15,
+        duration: 400,
+      });
     } catch {
       showToast('No pudimos leer tu ubicación.');
     }
@@ -434,18 +460,42 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
     return `ETA aprox.: ${formatDrivingDuration(durationSec)}${distance}`;
   }, [durationSec, distanceM]);
 
-  const initialRegion = useMemo(() => {
-    const anchor = stopsWithCoords[0] ?? null;
-    if (anchor === null) {
-      return FALLBACK_REGION;
-    }
-    return {
-      latitude: anchor.latitude,
-      longitude: anchor.longitude,
-      latitudeDelta: 0.12,
-      longitudeDelta: 0.12,
-    };
-  }, [stopsWithCoords]);
+  // Encuadre de arranque, hasta que `fitBounds` tenga con qué trabajar.
+  const initialViewState = useMemo(
+    () => ({
+      center: stopsWithCoords[0] !== undefined ? toLngLat(stopsWithCoords[0]) : FALLBACK_CENTER,
+      zoom: FALLBACK_ZOOM,
+    }),
+    [stopsWithCoords],
+  );
+
+  /**
+   * La ruta como geometría GeoJSON. Memoizada: un objeto nuevo en cada render
+   * le haría recargar la fuente al mapa aunque el recorrido no haya cambiado.
+   */
+  const routeFeature = useMemo(
+    () =>
+      ({
+        type: 'Feature' as const,
+        properties: {},
+        geometry: { type: 'LineString' as const, coordinates: polylineCoords },
+      }),
+    [polylineCoords],
+  );
+
+  /**
+   * Los pines, ordenados por capa. El orden de render ES el orden de dibujo,
+   * así que esto reemplaza al `zIndex` que tenía cada marcador.
+   */
+  const orderedStops = useMemo(
+    () =>
+      [...stopsWithCoords].sort(
+        (a, b) =>
+          markerZIndex(stopVisualKind(a), a.id === selectedStopId) -
+          markerZIndex(stopVisualKind(b), b.id === selectedStopId),
+      ),
+    [stopsWithCoords, selectedStopId],
+  );
 
   const startedAtLabel = formatStartedAt(route.startedAt);
 
@@ -457,42 +507,37 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
           <Text style={styles.webPlaceholderText}>El mapa no está disponible en web.</Text>
         </View>
       ) : (
-        <MapView
-          ref={mapRef}
+        <Map
           style={StyleSheet.absoluteFill}
-          initialRegion={initialRegion}
-          showsUserLocation
-          showsMyLocationButton={false}
-          showsCompass={false}
-          toolbarEnabled={false}
-          onPress={(e) => {
-            // Tocar el mapa vacío cierra la ficha. Tocar una chincheta, no.
-            //
-            // En Fabric los dos `onPress` son eventos que BURBUJEAN
-            // (`MarkerPressEventHandler` y `MapPressEventHandler` son los dos
-            // `BubblingEventHandler` en las specs de react-native-maps), así
-            // que el toque sobre un marcador dispara también este handler:
-            // la parada se seleccionaba y se deseleccionaba en el mismo batch
-            // y el chofer veía que no pasaba nada.
-            //
-            // El nativo distingue los dos casos: `press` para el mapa,
-            // `marker-press` para la chincheta. En iOS un toque del mapa viaja
-            // sin `action`, por eso se acepta también cuando falta.
-            const { action } = e.nativeEvent;
-            if (action != null && action !== 'press') {
-              return;
-            }
-            setSelectedStopId(null);
-          }}
+          mapStyle={MAP_STYLE_URL}
+          compass={false}
+          attribution
+          // Tocar el mapa vacío cierra la ficha. Tocar una chincheta, no: en
+          // MapLibre el pin es una vista de Android sobre el mapa y se queda
+          // con el toque, así que acá no llega.
+          onPress={() => setSelectedStopId(null)}
         >
+          <Camera ref={cameraRef} initialViewState={initialViewState} />
+          {/*
+            El punto azul lo dibuja el componente nativo de MapLibre. El otro
+            (`UserLocation`) lee la posición desde JS y re-renderiza el árbol
+            en cada muestra del GPS: con el seguimiento del chofer prendido
+            —cada 5 s o 10 m— eso es un re-render del mapa entero por tick.
+          */}
+          <NativeUserLocation />
+
           {polylineCoords.length >= 2 ? (
-            <Polyline
-              coordinates={polylineCoords}
-              strokeColor={theme.colors.primary}
-              strokeWidth={5}
-            />
+            <GeoJSONSource id="route" data={routeFeature}>
+              <Layer
+                id="route-line"
+                type="line"
+                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+                paint={{ 'line-color': theme.colors.primary, 'line-width': 5 }}
+              />
+            </GeoJSONSource>
           ) : null}
-          {stopsWithCoords.map((stop) => (
+
+          {orderedStops.map((stop) => (
             <StopMarker
               key={stop.id}
               stop={stop}
@@ -500,7 +545,7 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
               onPress={focusStop}
             />
           ))}
-        </MapView>
+        </Map>
       )}
 
       {/*

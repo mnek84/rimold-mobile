@@ -1,5 +1,5 @@
 /**
- * True when both values are finite numbers suitable for react-native-maps.
+ * True when both values are finite numbers suitable for drawing on the map.
  *
  * (0,0) se rechaza: es el "no sé" de muchos clientes de mapas y de algunos
  * payloads de Mercado Libre, no un punto real (está en el Golfo de Guinea). El
@@ -29,4 +29,16 @@ export function toFiniteNumber(v: unknown): number | null {
     return Number.isFinite(n) ? n : null;
   }
   return null;
+}
+
+/**
+ * Pasa un punto de la app a coordenada GeoJSON.
+ *
+ * La API, la UI y `expo-location` hablan `{latitude, longitude}`; MapLibre y
+ * GeoJSON hablan `[longitude, latitude]`, al revés. Invertirlos no rompe nada
+ * de forma visible —manda el mapa a otro lado del planeta y listo—, así que la
+ * traducción pasa por acá y por ningún otro lado.
+ */
+export function toLngLat(p: { latitude: number; longitude: number }): [number, number] {
+  return [p.longitude, p.latitude];
 }
