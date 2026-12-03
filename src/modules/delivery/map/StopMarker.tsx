@@ -7,7 +7,7 @@ import type { RouteStopView } from '@core/api/routes';
 import { toLngLat } from '@core/geo/coordinates';
 import { useTheme, type AppTheme } from '@theme';
 
-import { stopVisualKind, stopVisualStyle } from './stopPresentation';
+import { stopVisualKind, stopVisualStyle, type StopVisualKind } from './stopPresentation';
 
 const BASE_SIZE = 34;
 const SELECTED_SIZE = 46;
@@ -29,9 +29,18 @@ type Props = {
  * porque la tipografía de íconos no había cargado—. Acá no hay paso de bitmap,
  * así que no hay nada que sincronizar.
  *
- * El orden de dibujo tampoco se declara acá: `Marker` no tiene `zIndex`, lo
- * decide el orden de render y lo resuelve quien arma la lista.
+ * El apilamiento va por `zIndex` de estilo: `MLRNMarkerViewManager` lo recibe
+ * como prop de vista estándar y lo aplica como `translationZ`. Ordenar la
+ * lista en su lugar obligaría a recrear vistas nativas en cada selección.
  */
+/** Lo pendiente y lo seleccionado se dibujan encima de lo cerrado. */
+function markerZIndex(kind: StopVisualKind, selected: boolean): number {
+  if (selected) return 100;
+  if (kind === 'active') return 60;
+  if (kind === 'pending') return 40;
+  return 10;
+}
+
 function StopMarkerComponent({ stop, selected, onPress }: Props) {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -49,6 +58,7 @@ function StopMarkerComponent({ stop, selected, onPress }: Props) {
       id={stop.id}
       lngLat={toLngLat(stop)}
       anchor="center"
+      style={{ zIndex: markerZIndex(kind, selected) }}
       onPress={() => onPress(stop.id)}
     >
       <View

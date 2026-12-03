@@ -53,7 +53,6 @@ import {
   hasCoordinates,
   isVisitedKind,
   stopVisualKind,
-  type StopVisualKind,
 } from './map/stopPresentation';
 
 type Props = {
@@ -87,20 +86,6 @@ function dispatchSummaryText(res: DispatchDayResult): string {
     lines.push('(Ya se había procesado: no se repitió nada.)');
   }
   return lines.join('\n');
-}
-
-/**
- * Orden de dibujo de los pines: lo pendiente y lo seleccionado van encima de
- * lo cerrado.
- *
- * `Marker` no tiene `zIndex` —son vistas de Android sobre el mapa, y las
- * últimas quedan arriba—, así que el orden se consigue ordenando la lista.
- */
-function markerZIndex(kind: StopVisualKind, selected: boolean): number {
-  if (selected) return 100;
-  if (kind === 'active') return 60;
-  if (kind === 'pending') return 40;
-  return 10;
 }
 
 /** Caja que contiene a todos los puntos, en el orden [oeste, sur, este, norte] de MapLibre. */
@@ -483,20 +468,6 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
     [polylineCoords],
   );
 
-  /**
-   * Los pines, ordenados por capa. El orden de render ES el orden de dibujo,
-   * así que esto reemplaza al `zIndex` que tenía cada marcador.
-   */
-  const orderedStops = useMemo(
-    () =>
-      [...stopsWithCoords].sort(
-        (a, b) =>
-          markerZIndex(stopVisualKind(a), a.id === selectedStopId) -
-          markerZIndex(stopVisualKind(b), b.id === selectedStopId),
-      ),
-    [stopsWithCoords, selectedStopId],
-  );
-
   const startedAtLabel = formatStartedAt(route.startedAt);
 
   return (
@@ -512,10 +483,25 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
           mapStyle={MAP_STYLE_URL}
           compass={false}
           attribution
-          // Tocar el mapa vacío cierra la ficha. Tocar una chincheta, no: en
-          // MapLibre el pin es una vista de Android sobre el mapa y se queda
-          // con el toque, así que acá no llega.
-          onPress={() => setSelectedStopId(null)}
+          onPress={(e) => {
+            // Tocar el mapa vacío cierra la ficha. Tocar una chincheta, no.
+            //
+            // El nativo ya distingue los dos casos: si el toque cae sobre un
+            // marcador, `onMapClick` se lo pasa a ese marcador y corta sin
+            // emitir `MapPressEvent`. Pero los DOS `onPress` son
+            // `BubblingEventHandler`, y `Marker` es hijo de `Map` en el árbol
+            // de React: el evento del pin burbujea igual hasta acá. Sin este
+            // corte, `focusStop` selecciona la parada y esto la deselecciona
+            // en el mismo batch — el chofer toca y no pasa nada.
+            //
+            // Se distinguen por el payload, no por tiempos: el evento del
+            // marcador trae `id` (PointAnnotationEvent) y el del mapa no
+            // (MapPressEvent).
+            if ('id' in e.nativeEvent) {
+              return;
+            }
+            setSelectedStopId(null);
+          }}
         >
           <Camera ref={cameraRef} initialViewState={initialViewState} />
           {/*
@@ -537,7 +523,7 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
             </GeoJSONSource>
           ) : null}
 
-          {orderedStops.map((stop) => (
+          {stopsWithCoords.map((stop) => (
             <StopMarker
               key={stop.id}
               stop={stop}
