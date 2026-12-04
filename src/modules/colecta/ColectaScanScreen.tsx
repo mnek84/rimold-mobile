@@ -76,6 +76,11 @@ function describeInvalidReason(
         : 'El paquete no existe.';
     case 'wrong_business':
       return 'Este paquete pertenece a otro cliente.';
+    case 'already_collected':
+      // El bulto ya figura en OTRA colecta. Decirle "estado no válido" lo
+      // mandaría a buscar una falla del sistema; lo que pasa es que ese
+      // paquete ya se levantó.
+      return 'Este paquete ya fue colectado en otra colecta.';
     case 'invalid_status':
       return details.currentStatus !== undefined && details.currentStatus !== ''
         ? `Estado no válido para colecta (${details.currentStatus}).`
@@ -156,6 +161,8 @@ export function ColectaScanScreen({ navigation, route }: Props) {
   const [lastScanned, setLastScanned] = useState<{
     trackingId: string;
     source: ColectaScanSource;
+    /** El código era válido pero ese bulto ya estaba en la lista. */
+    duplicate: boolean;
   } | null>(null);
   const [scanError, setScanError] = useState<ScanError | null>(null);
   const [isValidating, setIsValidating] = useState<boolean>(false);
@@ -189,10 +196,16 @@ export function ColectaScanScreen({ navigation, route }: Props) {
     return unsub;
   }, []);
 
-  const enqueuedTrackingRef = useRef<Set<string>>(new Set());
+  /**
+   * Claves ya encoladas en esta sesión, con la MISMA clave con que se consulta
+   * al deduplicar: el código del bulto cuando el escaneo lo identifica. Armarlo
+   * por tracking dejaba el guard inservible apenas un envío traía más de un
+   * bulto, porque nunca coincidía con la clave que se busca.
+   */
+  const enqueuedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    enqueuedTrackingRef.current = new Set(items.map((i) => i.trackingId));
+    enqueuedKeysRef.current = new Set(items.map((i) => colectaItemKey(i)));
   }, [collectionId, items]);
 
   useEffect(() => {
@@ -259,10 +272,28 @@ export function ColectaScanScreen({ navigation, route }: Props) {
 
       // Último escaneo visible por 3 segundos
       if (lastScannedTimerRef.current !== null) clearTimeout(lastScannedTimerRef.current);
-      setLastScanned({ trackingId, source });
+      setLastScanned({ trackingId, source, duplicate: false });
       lastScannedTimerRef.current = setTimeout(() => setLastScanned(null), 3000);
     },
     [scanFlashOpacity, counterScale],
+  );
+
+  /**
+   * El bulto ya estaba en la lista: ni flash verde ni rebote del contador.
+   *
+   * Esas dos animaciones significan "entró uno más", y el contador no se mueve.
+   * Repetirlas en un re-escaneo es indistinguible de un alta que no se contó —
+   * que es exactamente como se leía el duplicado desde la calle.
+   */
+  const triggerDuplicateFeedback = useCallback(
+    (trackingId: string, source: ColectaScanSource) => {
+      playScanFeedback('duplicate');
+
+      if (lastScannedTimerRef.current !== null) clearTimeout(lastScannedTimerRef.current);
+      setLastScanned({ trackingId, source, duplicate: true });
+      lastScannedTimerRef.current = setTimeout(() => setLastScanned(null), 3000);
+    },
+    [],
   );
 
   const triggerScanError = useCallback((error: ScanError) => {
@@ -355,15 +386,11 @@ export function ColectaScanScreen({ navigation, route }: Props) {
           const already = useColectaSessionStore
             .getState()
             .items.some((i) => colectaItemKey(i) === dedupeKey);
-          if (already) {
-            triggerScanFeedback(trackingId, source);
+          if (already || enqueuedKeysRef.current.has(dedupeKey)) {
+            triggerDuplicateFeedback(trackingId, source);
             return;
           }
-          if (enqueuedTrackingRef.current.has(dedupeKey)) {
-            triggerScanFeedback(trackingId, source);
-            return;
-          }
-          enqueuedTrackingRef.current.add(dedupeKey);
+          enqueuedKeysRef.current.add(dedupeKey);
 
           const sess = useColectaSessionStore.getState();
           if (!sess.collectionStartedEmitted) {
@@ -422,6 +449,7 @@ export function ColectaScanScreen({ navigation, route }: Props) {
       isOnline,
       addScannedItem,
       triggerScanFeedback,
+      triggerDuplicateFeedback,
       triggerScanError,
       markCollectionStartedEmitted,
       authUser?.id,
@@ -452,7 +480,7 @@ export function ColectaScanScreen({ navigation, route }: Props) {
             onPress: () => {
               void (async () => {
                 removeScannedItem(key);
-                enqueuedTrackingRef.current.delete(key);
+                enqueuedKeysRef.current.delete(key);
                 Vibration.vibrate(40);
                 await enqueueEvent({
                   type: EventType.COLLECTION_ITEM_REMOVED,
@@ -489,7 +517,11 @@ export function ColectaScanScreen({ navigation, route }: Props) {
           style: 'default',
           onPress: () => {
             void (async () => {
-              const ids = useColectaSessionStore.getState().items.map((i) => i.trackingId);
+              // La MISMA clave con la que se proyectó cada alta: el código del
+              // bulto cuando el escaneo lo identifica. Cerrar con el tracking
+              // colapsaba los N bultos de un envío en uno solo y el backend
+              // descartaba los demás al reconciliar.
+              const ids = useColectaSessionStore.getState().items.map((i) => colectaItemKey(i));
               if (ids.length > 0) {
                 await enqueueEvent({
                   type: EventType.COLLECTION_FINISHED,
@@ -598,10 +630,20 @@ export function ColectaScanScreen({ navigation, route }: Props) {
 
       {/* ── Último escaneo / hint ── */}
       {lastScanned !== null ? (
-        <View style={styles.lastScannedBanner}>
-          <Ionicons name="checkmark-circle" size={22} color={theme.colors.success} />
+        <View
+          style={[styles.lastScannedBanner, lastScanned.duplicate && styles.lastScannedBannerDup]}
+        >
+          <Ionicons
+            name={lastScanned.duplicate ? 'copy' : 'checkmark-circle'}
+            size={22}
+            color={lastScanned.duplicate ? theme.colors.warning : theme.colors.success}
+          />
           <View style={styles.lastScannedTextWrap}>
-            <Text style={styles.lastScannedLabel}>¡Escaneado!</Text>
+            <Text
+              style={[styles.lastScannedLabel, lastScanned.duplicate && styles.lastScannedLabelDup]}
+            >
+              {lastScanned.duplicate ? 'Ya estaba escaneado' : '¡Escaneado!'}
+            </Text>
             <View style={styles.lastScannedIdRow}>
               <Text style={styles.lastScannedId}>
                 {formatTrackingDisplay(lastScanned.trackingId)}
@@ -812,10 +854,19 @@ function createStyles(t: AppTheme) {
       marginBottom: spacing.md,
       minHeight: 52,
     },
+    // El duplicado NO es un rechazo: ámbar, no rojo. El rojo está reservado
+    // para el paquete que no se puede colectar.
+    lastScannedBannerDup: {
+      backgroundColor: colors.warningSoft,
+      borderColor: colors.warning,
+    },
     lastScannedTextWrap: { flex: 1 },
     lastScannedLabel: {
       ...typography.captionStrong,
       color: colors.success,
+    },
+    lastScannedLabelDup: {
+      color: colors.warning,
     },
     lastScannedIdRow: {
       flexDirection: 'row',

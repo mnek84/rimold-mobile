@@ -12,6 +12,8 @@ type Props = {
   onClose: () => void;
   started: boolean;
   finished: boolean;
+  /** El chofer ya cerró la jornada: no quedan acciones, sólo el resumen. */
+  workdayFinished?: boolean;
   startedAtLabel: string | null;
   busy: RouteBusyAction | null;
   etaLabel: string | null;
@@ -34,6 +36,7 @@ export function RouteActionsSheet({
   onClose,
   started,
   finished,
+  workdayFinished = false,
   startedAtLabel,
   busy,
   etaLabel,
@@ -46,13 +49,15 @@ export function RouteActionsSheet({
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  const stateLine = finished
-    ? 'Ruta propia finalizada'
-    : started
-      ? startedAtLabel !== null
-        ? `En curso desde las ${startedAtLabel}`
-        : 'Ruta en curso'
-      : 'Ruta sin iniciar';
+  const stateLine = workdayFinished
+    ? 'Jornada finalizada'
+    : finished
+      ? 'Ruta propia finalizada'
+        : started
+          ? startedAtLabel !== null
+            ? `En curso desde las ${startedAtLabel}`
+            : 'Ruta en curso'
+          : 'Ruta sin iniciar';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -78,7 +83,7 @@ export function RouteActionsSheet({
           {error !== null ? <Text style={styles.error}>{error}</Text> : null}
 
           <View style={styles.actions}>
-            {!started && !finished ? (
+            {!started && !finished && !workdayFinished ? (
               <>
                 <Button
                   variant="primary"
@@ -97,7 +102,7 @@ export function RouteActionsSheet({
               </>
             ) : null}
 
-            {started && !finished ? (
+            {started && !finished && !workdayFinished ? (
               <Button
                 variant="primary"
                 size="lg"
@@ -109,7 +114,12 @@ export function RouteActionsSheet({
               </Button>
             ) : null}
 
-            {finished ? (
+            {workdayFinished ? (
+              <Text style={styles.finishedHint}>
+                Ya cerraste el día. Lo que ves en el mapa es lo que repartiste hoy; los paquetes que
+                no salieron vuelven a tu próxima jornada.
+              </Text>
+            ) : finished ? (
               <Text style={styles.finishedHint}>
                 Tu ruta propia ya está cerrada. Las entregas nuevas van a armar una ruta nueva.
               </Text>
@@ -123,12 +133,12 @@ export function RouteActionsSheet({
             <Button
               variant="outline"
               size="lg"
-              icon="flag-outline"
+              icon={workdayFinished ? 'checkmark-done-outline' : 'flag-outline'}
               loading={busy === 'finish'}
               disabled={busy !== null}
               onPress={onFinish}
             >
-              Finalizar jornada
+              {workdayFinished ? 'Ver resumen de la jornada' : 'Finalizar jornada'}
             </Button>
           </View>
         </Pressable>

@@ -103,11 +103,22 @@ export type DriverDayTotals = {
   truncated: boolean;
 };
 
+/** Lo mínimo del estado de la jornada que el mapa necesita (ver `GET /driver/stops`). */
+export type DriverStopsWorkday = {
+  /** El chofer dio por terminado el día y no le quedó trabajo propio abierto. */
+  isFinished: boolean;
+  finishedAt: string | null;
+};
+
 export type DriverStopsView = {
   serviceDate: string;
   totals: DriverDayTotals;
   /** Grupos (con coordenadas) + no ubicables (sin coordenadas), en orden de recorrido. */
   stops: RouteStopView[];
+  /** null con un backend viejo: el mapa se comporta como antes. */
+  workday: DriverStopsWorkday | null;
+  /** Apartados para la próxima jornada: nunca salieron. No son trabajo de hoy. */
+  deferredCount: number;
 };
 
 export type DispatchOutcomeRow = {
@@ -441,8 +452,15 @@ export function parseDriverStops(data: unknown): DriverStopsView {
 
   stops.sort((a, b) => a.sequence - b.sequence);
 
+  const wd = addressOf(o.workday);
+
   return {
     serviceDate: str(o.service_date) ?? '',
+    workday:
+      o.workday != null && typeof o.workday === 'object'
+        ? { isFinished: wd.is_finished === true, finishedAt: str(wd.finished_at) }
+        : null,
+    deferredCount: Array.isArray(o.deferred) ? o.deferred.length : 0,
     totals: {
       stale: toFiniteNumber(addressOf(t.workload).stale) ?? 0,
       eligible: toFiniteNumber(t.eligible) ?? 0,

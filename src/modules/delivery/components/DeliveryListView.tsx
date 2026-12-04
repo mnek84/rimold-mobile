@@ -10,6 +10,7 @@ import {
 
 import { Banner, Button, Card, SegmentedControl } from '@components/ui';
 import type { TodayShipmentRow } from '@core/api/shipments';
+import type { DriverWorkday } from '@core/api/workday';
 import { useTheme, withAlpha, type AppTheme } from '@theme';
 
 import {
@@ -23,6 +24,8 @@ import type { DeliveryListSection } from '../hooks/useDeliveryList';
 import {
   channelLines,
   FILTER_LABEL,
+  finishedAtLabel,
+  finishedSummaryLines,
   isFlexRow,
   plural,
   rowState,
@@ -72,6 +75,8 @@ type Props = {
   onPressShipment: (shipmentId: string) => void;
   /** Abre "Finalizar jornada". Sin él, no se muestra el botón. */
   onPressFinishWorkday?: () => void;
+  /** Resumen de la jornada (`GET /driver/workday`). null con un backend viejo. */
+  workday?: DriverWorkday | null;
   /** Eventos que el servidor rechazó como inválidos (cola offline). */
   permanentSyncFailures?: number;
 };
@@ -101,6 +106,7 @@ export function DeliveryListView({
   onPressReportFailure,
   onPressShipment,
   onPressFinishWorkday,
+  workday = null,
   permanentSyncFailures = 0,
 }: Props) {
   const theme = useTheme();
@@ -109,18 +115,32 @@ export function DeliveryListView({
   const scanDisabled = loading || refreshing;
   const closed = counts.delivered + counts.incident;
   const progressPct = counts.total > 0 ? Math.round((closed / counts.total) * 100) : 0;
+  // La jornada la cerró el chofer. Lo que queda en la lista es historial del
+  // día, no trabajo: sin esto la pantalla se veía igual que antes de cerrar y
+  // el cierre no parecía haber hecho nada.
+  const finished = workday?.workday.isFinished === true;
+  const finishedAt = workday !== null ? finishedAtLabel(workday) : null;
+  const finishedLines = workday !== null && finished ? finishedSummaryLines(workday) : [];
 
   const listChrome = useMemo(
     () => (
       <View style={styles.listHeader}>
         {counts.total > 0 ? (
           <View
-            style={styles.summaryCard}
+            style={[styles.summaryCard, finished && styles.summaryCardFinished]}
             accessible
-            accessibilityLabel={`Tu jornada: ${plural(counts.total, 'envío', 'envíos')}. ${counts.pending} pendientes, ${counts.delivered} entregados, ${counts.incident} con incidencia.`}
+            accessibilityLabel={
+              finished
+                ? `Jornada finalizada${finishedAt !== null ? ` a las ${finishedAt}` : ''}. ${finishedLines.join('. ')}.`
+                : `Tu jornada: ${plural(counts.total, 'envío', 'envíos')}. ${counts.pending} pendientes, ${counts.delivered} entregados, ${counts.incident} con incidencia.`
+            }
           >
             <View style={styles.summaryTitleRow}>
-              <Text style={styles.summaryTitle}>Tu jornada · {plural(counts.total, 'envío', 'envíos')}</Text>
+              <Text style={styles.summaryTitle}>
+                {finished
+                  ? `Jornada finalizada${finishedAt !== null ? ` · ${finishedAt}` : ''}`
+                  : `Tu jornada · ${plural(counts.total, 'envío', 'envíos')}`}
+              </Text>
               <Text style={styles.summaryProgressLabel}>
                 {closed}/{counts.total} cerrados
               </Text>
@@ -128,7 +148,7 @@ export function DeliveryListView({
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
             </View>
-            {channelLines(counts).map((line) => (
+            {(finished ? finishedLines : channelLines(counts)).map((line) => (
               <Text key={line} style={styles.summaryLine}>
                 {line}
               </Text>
@@ -159,8 +179,12 @@ export function DeliveryListView({
           Reportar paquete fallido
         </Button>
         {onPressFinishWorkday != null && counts.total > 0 ? (
-          <Button variant="outline" icon="flag-outline" onPress={onPressFinishWorkday}>
-            Finalizar jornada
+          <Button
+            variant="outline"
+            icon={finished ? 'checkmark-done-outline' : 'flag-outline'}
+            onPress={onPressFinishWorkday}
+          >
+            {finished ? 'Ver resumen de la jornada' : 'Finalizar jornada'}
           </Button>
         ) : null}
         {counts.total > 0 ? (
@@ -171,6 +195,13 @@ export function DeliveryListView({
             value={filter}
             onChange={onChangeFilter}
           />
+        ) : null}
+        {finished && counts.total > 0 ? (
+          <Text style={styles.closedNote}>
+            {filter === 'pending'
+              ? 'Ya no te queda trabajo propio: lo que aparece acá lo confirma Mercado Libre.'
+              : 'Esto es lo que cerraste hoy. No hay nada que hacer con estos envíos.'}
+          </Text>
         ) : null}
       </View>
     ),
@@ -185,6 +216,9 @@ export function DeliveryListView({
       filter,
       onChangeFilter,
       permanentSyncFailures,
+      finished,
+      finishedAt,
+      finishedLines,
       styles,
     ],
   );
@@ -352,6 +386,16 @@ function createStyles(t: AppTheme) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       backgroundColor: colors.surface,
+    },
+    // Jornada cerrada: el borde de acento la separa de la tarjeta "en curso",
+    // que es con la que el chofer la compara de un vistazo.
+    summaryCardFinished: {
+      borderColor: colors.primary,
+      backgroundColor: colors.surfaceMuted,
+    },
+    closedNote: {
+      ...typography.caption,
+      color: colors.muted,
     },
     summaryTitleRow: {
       flexDirection: 'row',

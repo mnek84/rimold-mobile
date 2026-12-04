@@ -12,6 +12,7 @@ import { WorkdayFinishSheet } from './components/WorkdayFinishSheet';
 import { DeliveryReportFailureScanModal } from './DeliveryReportFailureScanModal';
 import { DeliveryScanPackageModal } from './DeliveryScanPackageModal';
 import { useDeliveryList } from './hooks/useDeliveryList';
+import { useDriverWorkday } from './hooks/useDriverWorkday';
 
 type Props = NativeStackScreenProps<DeliveryStackParamList, 'DeliveryList'>;
 
@@ -26,21 +27,41 @@ const FLEX_POLL_MS = 60_000;
 export function DeliveryListScreen({ navigation }: Props) {
   const theme = useTheme();
   const list = useDeliveryList();
+  // El estado de la jornada no sale del listado: "finalizada" la decide el
+  // chofer, no los envíos que queden. Sin esto la pantalla se ve igual antes y
+  // después de cerrar.
+  const { workday, reload: reloadWorkday } = useDriverWorkday();
   const [scanOpen, setScanOpen] = useState(false);
   const [reportFailureOpen, setReportFailureOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
   const permanentSyncFailures = useSyncStatusStore((s) => s.permanentFailureCount);
 
-  useFocusEffect(list.reloadSilent);
+  // Se depende de las funciones, no de `list`: el objeto cambia en cada render
+  // y un `useFocusEffect` con esa dependencia recarga en bucle.
+  const { reloadSilent, onRefresh } = list;
+  const refreshAll = useCallback(() => {
+    reloadSilent();
+    void reloadWorkday();
+  }, [reloadSilent, reloadWorkday]);
+
+  const onPullToRefresh = useCallback(() => {
+    onRefresh();
+    void reloadWorkday();
+  }, [onRefresh, reloadWorkday]);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshAll();
+    }, [refreshAll]),
+  );
 
   const hasFlexPending = list.counts.flexPending > 0;
-  const { reloadSilent } = list;
   useFocusEffect(
     useCallback(() => {
       if (!hasFlexPending) return undefined;
-      const t = setInterval(reloadSilent, FLEX_POLL_MS);
+      const t = setInterval(refreshAll, FLEX_POLL_MS);
       return () => clearInterval(t);
-    }, [hasFlexPending, reloadSilent]),
+    }, [hasFlexPending, refreshAll]),
   );
 
   useLayoutEffect(() => {
@@ -73,30 +94,31 @@ export function DeliveryListScreen({ navigation }: Props) {
         counts={list.counts}
         filter={list.filter}
         onChangeFilter={list.setFilter}
-        onRefresh={list.onRefresh}
+        onRefresh={onPullToRefresh}
         onPressScan={() => setScanOpen(true)}
         onPressReportFailure={() => setReportFailureOpen(true)}
         onPressShipment={onPressShipment}
         onPressFinishWorkday={() => setFinishOpen(true)}
+        workday={workday}
         permanentSyncFailures={permanentSyncFailures}
       />
       <DeliveryScanPackageModal
         visible={scanOpen}
         onClose={() => setScanOpen(false)}
-        onAssigned={list.reloadSilent}
+        onAssigned={refreshAll}
       />
       <DeliveryReportFailureScanModal
         visible={reportFailureOpen}
         onClose={() => setReportFailureOpen(false)}
-        onReported={list.reloadSilent}
+        onReported={refreshAll}
       />
       <WorkdayFinishSheet
         visible={finishOpen}
         onClose={() => {
           setFinishOpen(false);
-          list.reloadSilent();
+          refreshAll();
         }}
-        onFinished={list.reloadSilent}
+        onFinished={refreshAll}
       />
     </ScreenContainer>
   );

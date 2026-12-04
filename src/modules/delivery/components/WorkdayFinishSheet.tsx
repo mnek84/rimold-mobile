@@ -10,7 +10,15 @@ import { flushAndCountUnsyncedShipmentWork, type UnsyncedShipmentWork } from '@c
 import { useTheme, type AppTheme } from '@theme';
 
 import { useDriverWorkday } from '../hooks/useDriverWorkday';
-import { finishOutcomeMessage, flexOpenLabel, plural, workdayStatusTitle } from '../workdayView';
+import {
+  finishConfirmMessage,
+  finishOutcomeMessage,
+  finishPreviewLines,
+  finishedAtLabel,
+  flexOpenLabel,
+  plural,
+  workdayStatusTitle,
+} from '../workdayView';
 import { OpenFlexAppButton } from './OpenFlexAppButton';
 
 type Props = {
@@ -97,16 +105,20 @@ export function WorkdayFinishSheet({ visible, onClose, onFinished, insetBottom =
         const pending = pendingStopsFrom(e);
         if (pending !== null) {
           if (pending.summary !== null) setWorkday(pending.summary);
-          Alert.alert(
-            'Finalizar jornada',
-            pending.count === 1
-              ? 'Queda 1 parada propia sin entregar. Al finalizar se registra como no entregada y el paquete vuelve al depósito. Tus envíos Flex no cambian.'
-              : `Quedan ${pending.count} paradas propias sin entregar. Al finalizar se registran como no entregadas y esos paquetes vuelven al depósito. Tus envíos Flex no cambian.`,
-            [
-              { text: 'Cancelar', style: 'cancel' },
-              { text: 'Finalizar y devolver', style: 'destructive', onPress: () => void finish(true) },
-            ],
-          );
+          // El desglose sale del backend (`finish_preview`), que separa lo que
+          // salió de lo que nunca salió. El texto anterior hablaba sólo de
+          // "paradas propias sin entregar", así que no nombraba los bultos que
+          // nunca subieron al camión — justo los que después reaparecían.
+          const message =
+            pending.summary !== null
+              ? finishConfirmMessage(pending.summary)
+              : pending.count === 1
+                ? 'Queda 1 parada propia sin entregar. Al finalizar se registra como no entregada y el paquete vuelve al depósito.'
+                : `Quedan ${pending.count} paradas propias sin entregar. Al finalizar se registran como no entregadas y esos paquetes vuelven al depósito.`;
+          Alert.alert('Finalizar jornada', message, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Finalizar', style: 'destructive', onPress: () => void finish(true) },
+          ]);
           return;
         }
         setActionError(messageForShipmentListError(e));
@@ -184,6 +196,21 @@ export function WorkdayFinishSheet({ visible, onClose, onFinished, insetBottom =
                   </View>
                 ) : null}
 
+                {w.workday.isFinished ? null : finishPreviewLines(w).length > 0 ? (
+                  <View style={styles.previewBlock}>
+                    <Text style={styles.blockTitle}>Qué va a pasar al finalizar</Text>
+                    {finishPreviewLines(w).map((line) => (
+                      <Text key={line} style={styles.body}>
+                        • {line}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
+                {w.workday.isFinished && finishedAtLabel(w) !== null ? (
+                  <Text style={styles.muted}>Finalizaste a las {finishedAtLabel(w)}.</Text>
+                ) : null}
+
                 {w.workday.notices.map((n) => (
                   <Banner key={n.code} tone="info" message={n.message} />
                 ))}
@@ -212,10 +239,10 @@ export function WorkdayFinishSheet({ visible, onClose, onFinished, insetBottom =
                 size="lg"
                 icon="flag"
                 loading={busy}
-                disabled={busy || w === null || blockedByQueue}
+                disabled={busy || w === null || blockedByQueue || w.workday.isFinished}
                 onPress={() => void finish(false)}
               >
-                Finalizar jornada
+                {w?.workday.isFinished === true ? 'Jornada finalizada' : 'Finalizar jornada'}
               </Button>
               <Button variant="ghost" disabled={busy} onPress={() => void Promise.all([reload(), refreshUnsynced()])}>
                 Actualizar estado
@@ -258,6 +285,16 @@ function createStyles(t: AppTheme) {
       borderRadius: spacing.radiusLg,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
+      backgroundColor: colors.surfaceMuted,
+    },
+    // Lo que va a pasar al tocar el botón se lee antes de tocarlo, así que
+    // lleva el borde del acento y no el neutro de los bloques informativos.
+    previewBlock: {
+      gap: spacing.xs,
+      padding: spacing.md,
+      borderRadius: spacing.radiusLg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.primary,
       backgroundColor: colors.surfaceMuted,
     },
     blockTitle: { ...typography.captionStrong, color: colors.text },

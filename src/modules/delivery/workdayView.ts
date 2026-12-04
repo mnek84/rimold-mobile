@@ -101,8 +101,19 @@ export function channelLines(c: RowCounts): string[] {
   return lines;
 }
 
-/** Título del estado de la jornada para el resumen y la hoja de cierre. */
+/**
+ * Título del estado de la jornada para el resumen y la hoja de cierre.
+ *
+ * FINALIZADA (la decidió el chofer) va antes que COMPLETA (no queda trabajo):
+ * son preguntas distintas y la primera es la que el chofer acaba de responder.
+ * Con Flex abiertos el título lo dice, porque esos no los cierra él.
+ */
 export function workdayStatusTitle(w: Pick<DriverWorkday, 'workday' | 'flex'>): string {
+  if (w.workday.isFinished) {
+    return w.flex.pending > 0
+      ? `Jornada finalizada · faltan ${plural(w.flex.pending, 'Flex', 'Flex')} en Mercado Libre`
+      : 'Jornada finalizada';
+  }
   switch (w.workday.status) {
     case 'no_work':
       return 'Sin envíos asignados hoy';
@@ -117,26 +128,87 @@ export function workdayStatusTitle(w: Pick<DriverWorkday, 'workday' | 'flex'>): 
   }
 }
 
+/**
+ * Qué va a pasar si finaliza AHORA. Las frases vienen del backend, que las
+ * arma de los mismos conteos que ejecutan el cierre; acá sólo se eligen.
+ *
+ * El aviso previo era el agujero más visible del cierre: hablaba de "paradas
+ * propias sin entregar", así que no nombraba los bultos que nunca salieron —
+ * justo los que después reaparecían.
+ */
+export function finishPreviewLines(w: Pick<DriverWorkday, 'workday'>): string[] {
+  return w.workday.finishPreview.lines.map((l) => l.text);
+}
+
+/** Lo mismo, en un solo texto, para el diálogo de confirmación del sistema. */
+export function finishConfirmMessage(w: Pick<DriverWorkday, 'workday'>): string {
+  const lines = finishPreviewLines(w).map((l) => `• ${l}`);
+  return lines.length > 0
+    ? `Al finalizar:\n\n${lines.join('\n')}`
+    : 'No queda nada abierto en tu jornada.';
+}
+
+/** Hora de cierre en formato local, para el encabezado de jornada finalizada. */
+export function finishedAtLabel(w: Pick<DriverWorkday, 'workday'>): string | null {
+  const iso = w.workday.finishedAt;
+  if (iso === null) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Qué pasó con la jornada ya cerrada.
+ *
+ * Mira lo QUE QUEDÓ (conteos del resumen), no la vista previa, que después del
+ * cierre está en cero porque ya no hay nada para hacer.
+ */
+export function finishedSummaryLines(w: Pick<DriverWorkday, 'own' | 'flex'>): string[] {
+  const lines: string[] = [];
+  const delivered = w.own.delivered + w.flex.delivered;
+  if (delivered > 0) {
+    lines.push(`${plural(delivered, 'entregado', 'entregados')}`);
+  }
+  if (w.own.incident + w.own.cancelled > 0) {
+    lines.push(`${plural(w.own.incident + w.own.cancelled, 'no entregado', 'no entregados')} · volvieron al depósito`);
+  }
+  if (w.own.deferred > 0) {
+    lines.push(`${plural(w.own.deferred, 'quedó', 'quedaron')} para tu próxima jornada`);
+  }
+  if (w.flex.pending > 0) {
+    lines.push(`${plural(w.flex.pending, 'Flex', 'Flex')} · esperando a Mercado Libre`);
+  }
+  return lines;
+}
+
 /** Qué le pasó a la jornada después de tocar "Finalizar jornada". */
 export function finishOutcomeMessage(r: FinishWorkdayResult): string {
   const flexPending = r.summary.flex.pending;
   const ownPart =
     r.ownResult === 'finished'
       ? 'Tu ruta propia quedó finalizada.'
-      : r.ownResult === 'already_finished'
-        ? 'Tu ruta propia ya estaba finalizada.'
-        : r.summary.own.total > 0
-          ? 'No tenías una ruta propia abierta.'
-          : null;
+      : r.ownResult === 'cancelled'
+        ? 'Tu ruta propia se cerró sin haber salido a reparto.'
+        : r.ownResult === 'already_finished'
+          ? 'Tu ruta propia ya estaba finalizada.'
+          : r.summary.own.total > 0
+            ? 'No tenías una ruta propia abierta.'
+            : null;
 
+  const deferredPart =
+    r.ownDeferred > 0
+      ? `${plural(r.ownDeferred, 'paquete que no salió queda', 'paquetes que no salieron quedan')} para tu próxima jornada: siguen siendo tuyos.`
+      : null;
+
+  const checked = r.flexChecked > 0 ? ' Ya le preguntamos a Mercado Libre por ellos.' : '';
   const flexPart =
     flexPending > 0
-      ? `${plural(flexPending, 'envío Flex sigue', 'envíos Flex siguen')} pendiente${flexPending === 1 ? '' : 's'} en Mercado Libre. Confirmalos en Mercado Libre Flex: se cierran solos cuando Mercado Libre los informe.`
+      ? `${plural(flexPending, 'envío Flex sigue', 'envíos Flex siguen')} pendiente${flexPending === 1 ? '' : 's'} en Mercado Libre.${checked} Confirmalos en Mercado Libre Flex: se cierran solos cuando Mercado Libre los informe.`
       : r.summary.flex.total > 0
         ? 'Todos tus envíos Flex ya fueron informados por Mercado Libre.'
         : null;
 
-  const parts = [ownPart, flexPart].filter((p): p is string => p !== null);
+  const parts = [ownPart, deferredPart, flexPart].filter((p): p is string => p !== null);
   if (r.summary.workday.status === 'completed') {
     parts.unshift('Jornada completa.');
   }

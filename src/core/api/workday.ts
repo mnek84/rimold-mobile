@@ -38,13 +38,42 @@ export type FlexOpenShipment = {
 
 export type WorkdayNotice = { code: string; message: string };
 
+/** Un envío apartado para la próxima jornada: nunca salió, sigue siendo del chofer. */
+export type DeferredShipment = { shipmentId: string; tracking: string | null; statusCode: string | null };
+
+/**
+ * Qué va a pasar si el chofer finaliza AHORA, por desenlace.
+ *
+ * Las frases las arma el backend (`DriverWorkdayQuery::finishPreview`) desde
+ * los mismos conteos que ejecutan el cierre: el aviso previo, el diálogo de
+ * confirmación y el resumen posterior dicen lo mismo porque leen lo mismo.
+ */
+export type FinishPreview = {
+  delivered: number;
+  /** Salieron a reparto: vuelven al depósito como no entregados. */
+  undelivered: number;
+  /** Nunca salieron: quedan para la próxima jornada. */
+  deferred: number;
+  /** Flex sin resultado de Mercado Libre: no se tocan. */
+  flexWaiting: number;
+  lines: { code: string; text: string }[];
+};
+
 /** `no_work` · `in_progress` · `flex_pending` (lo propio cerrado, faltan Flex) · `completed`. */
 export type WorkdayStatus = 'no_work' | 'in_progress' | 'flex_pending' | 'completed';
 
 export type DriverWorkday = {
   serviceDate: string;
   totals: WorkdayCounts;
-  own: WorkdayCounts & { state: string; route: WorkdayRoute | null };
+  own: WorkdayCounts & {
+    state: string;
+    route: WorkdayRoute | null;
+    /** Salieron a reparto y siguen abiertos. */
+    outForDelivery: number;
+    /** Ya apartados para la próxima jornada. */
+    deferred: number;
+    deferredShipments: DeferredShipment[];
+  };
   flex: WorkdayCounts & {
     state: string;
     awaitingMl: number;
@@ -52,11 +81,25 @@ export type DriverWorkday = {
     openShipments: FlexOpenShipment[];
     batchCount: number;
   };
-  workday: { status: WorkdayStatus; canFinishRoute: boolean; notices: WorkdayNotice[] };
+  workday: {
+    status: WorkdayStatus;
+    canFinishRoute: boolean;
+    /** El chofer dio por terminado el día y no volvió a tener trabajo propio. */
+    isFinished: boolean;
+    finishedAt: string | null;
+    finishPreview: FinishPreview;
+    notices: WorkdayNotice[];
+  };
 };
 
 export type FinishWorkdayResult = {
-  ownResult: 'finished' | 'already_finished' | 'no_route';
+  ownResult: 'finished' | 'cancelled' | 'already_finished' | 'no_route';
+  /** Salieron y no se entregaron: vuelven al depósito. */
+  ownUndelivered: number;
+  /** Quedaron para la próxima jornada. */
+  ownDeferred: number;
+  /** Envíos Flex que se fueron a consultar a Mercado Libre. */
+  flexChecked: number;
   summary: DriverWorkday;
 };
 
@@ -100,6 +143,34 @@ function route(raw: unknown): WorkdayRoute | null {
 
 const STATUSES: ReadonlySet<string> = new Set(['no_work', 'in_progress', 'flex_pending', 'completed']);
 
+/** Backend viejo (sin `finish_preview`): todo en cero y sin líneas. */
+function finishPreview(raw: unknown): FinishPreview {
+  const o = obj(raw);
+  return {
+    delivered: num(o.delivered),
+    undelivered: num(o.undelivered),
+    deferred: num(o.deferred),
+    flexWaiting: num(o.flex_waiting),
+    lines: (Array.isArray(o.lines) ? o.lines : [])
+      .map((l) => {
+        const x = obj(l);
+        const text = str(x.text);
+        return text === null ? null : { code: str(x.code) ?? '', text };
+      })
+      .filter((l): l is { code: string; text: string } => l !== null),
+  };
+}
+
+function deferredShipments(raw: unknown): DeferredShipment[] {
+  return (Array.isArray(raw) ? raw : [])
+    .map((r): DeferredShipment | null => {
+      const o = obj(r);
+      const id = str(o.shipment_id);
+      return id === null ? null : { shipmentId: id, tracking: str(o.tracking), statusCode: str(o.status_code) };
+    })
+    .filter((r): r is DeferredShipment => r !== null);
+}
+
 export function parseDriverWorkday(data: unknown): DriverWorkday {
   const o = obj(data);
   const own = obj(o.own);
@@ -109,7 +180,14 @@ export function parseDriverWorkday(data: unknown): DriverWorkday {
   return {
     serviceDate: str(o.service_date) ?? '',
     totals: counts(o.totals),
-    own: { ...counts(own), state: str(own.state) ?? 'none', route: route(own.route) },
+    own: {
+      ...counts(own),
+      state: str(own.state) ?? 'none',
+      route: route(own.route),
+      outForDelivery: num(own.out_for_delivery),
+      deferred: num(own.deferred),
+      deferredShipments: deferredShipments(own.deferred_shipments),
+    },
     flex: {
       ...counts(flex),
       state: str(flex.state) ?? 'none',
@@ -134,6 +212,9 @@ export function parseDriverWorkday(data: unknown): DriverWorkday {
     workday: {
       status: (STATUSES.has(status) ? status : 'in_progress') as WorkdayStatus,
       canFinishRoute: wd.can_finish_route === true,
+      isFinished: wd.is_finished === true,
+      finishedAt: str(wd.finished_at),
+      finishPreview: finishPreview(wd.finish_preview),
       notices: (Array.isArray(wd.notices) ? wd.notices : [])
         .map((n) => {
           const x = obj(n);
@@ -159,8 +240,13 @@ export async function finishDriverWorkday(opts?: { force?: boolean }): Promise<F
   const { data } = await apiClient.post<unknown>('/driver/workday/finish', opts?.force === true ? { force: true } : {});
   const o = obj(data);
   const own = str(o.own_result);
+  const flex = obj(o.flex_result);
   return {
-    ownResult: own === 'finished' || own === 'already_finished' ? own : 'no_route',
+    ownResult:
+      own === 'finished' || own === 'cancelled' || own === 'already_finished' ? own : 'no_route',
+    ownUndelivered: num(o.own_undelivered),
+    ownDeferred: num(o.own_deferred),
+    flexChecked: num(flex.checked),
     summary: parseDriverWorkday(o.summary),
   };
 }

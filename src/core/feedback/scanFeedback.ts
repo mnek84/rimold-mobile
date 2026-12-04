@@ -7,7 +7,7 @@ import { Vibration } from 'react-native';
  * which is faster and avoids creating/destroying players on every scan.
  */
 
-export type ScanOutcome = 'success' | 'error';
+export type ScanOutcome = 'success' | 'duplicate' | 'error';
 
 const SUCCESS_ASSET = require('../../../assets/sounds/industrial_beep.wav') as number;
 const ERROR_ASSET = require('../../../assets/sounds/beep.wav') as number;
@@ -16,6 +16,7 @@ const ERROR_GAP_MS = 120;
 
 const SUCCESS_VIBRATION_MS = 55;
 const ERROR_VIBRATION_PATTERN: number[] = [0, 80, 60, 80];
+const DUPLICATE_VIBRATION_PATTERN: number[] = [0, 40, 70, 40];
 
 let audioModeReady = false;
 let audioModePromise: Promise<void> | null = null;
@@ -103,11 +104,33 @@ export function playScanError(): void {
   Vibration.vibrate(ERROR_VIBRATION_PATTERN);
 }
 
+/**
+ * El código es válido pero no sumó nada: ese bulto ya estaba en la lista.
+ *
+ * No es un error —el paquete existe y es del cliente— pero no puede sonar igual
+ * que un alta: el contador no se mueve, así que el beep era la única señal que
+ * el operario tenía, y un beep de éxito sobre un escaneo que no cuenta se lee
+ * como "lo escaneé y no lo tomó". Un solo tono grave, sin el patrón fuerte del
+ * rechazo.
+ */
+export function playScanDuplicate(): void {
+  void playOnce(ERROR_ASSET);
+  Vibration.vibrate(DUPLICATE_VIBRATION_PATTERN);
+}
+
 /** Convenience dispatcher for callers that hold an outcome variable. */
 export function playScanFeedback(outcome: ScanOutcome): void {
   if (outcome === 'success') {
     playScanSuccess();
-  } else {
-    playScanError();
+
+    return;
   }
+
+  if (outcome === 'duplicate') {
+    playScanDuplicate();
+
+    return;
+  }
+
+  playScanError();
 }

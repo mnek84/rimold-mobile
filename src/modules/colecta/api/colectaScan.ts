@@ -14,6 +14,7 @@ export type ColectaScanInvalidReason =
   | 'not_found'
   | 'wrong_business'
   | 'invalid_status'
+  | 'already_collected'
   | 'sender_not_authorized'
   | 'ml_unavailable'
   | 'network';
@@ -51,6 +52,8 @@ export type ColectaScanValidationFail = {
   reason: ColectaScanInvalidReason;
   mlSenderId?: number;
   currentStatus?: string;
+  /** Colecta en la que el bulto ya figura, cuando se rechaza por repetido. */
+  otherCollectionId?: string;
 };
 
 export type ColectaScanValidationResult = ColectaScanValidationOk | ColectaScanValidationFail;
@@ -80,6 +83,7 @@ type RawScanResponse = {
   reason?: unknown;
   mlSenderId?: unknown;
   currentStatus?: unknown;
+  otherCollectionId?: unknown;
 };
 
 function stringOrNull(value: unknown): string | null {
@@ -140,6 +144,7 @@ function parseFailResponse(data: RawScanResponse): ColectaScanValidationFail {
     reasonRaw === 'not_found' ||
     reasonRaw === 'wrong_business' ||
     reasonRaw === 'invalid_status' ||
+    reasonRaw === 'already_collected' ||
     reasonRaw === 'sender_not_authorized' ||
     reasonRaw === 'ml_unavailable'
       ? reasonRaw
@@ -152,6 +157,10 @@ function parseFailResponse(data: RawScanResponse): ColectaScanValidationFail {
   const currentStatus = stringOrNull(data.currentStatus);
   if (currentStatus !== null) {
     out.currentStatus = currentStatus;
+  }
+  const otherCollectionId = stringOrNull(data.otherCollectionId);
+  if (otherCollectionId !== null) {
+    out.otherCollectionId = otherCollectionId;
   }
   return out;
 }

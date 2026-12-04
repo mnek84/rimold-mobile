@@ -62,6 +62,12 @@ type Props = {
   hasInternalRoute?: boolean;
   /** Totales de la vista unificada (null con un backend viejo). */
   totals?: DriverDayTotals | null;
+  /**
+   * El chofer ya cerró la jornada. No alcanza con `route.finishedAt`: cerrada
+   * la jornada el mapa deja de armar la ruta, así que lo que llega es la vista
+   * de paradas y no una ruta interna.
+   */
+  workdayFinished?: boolean;
 };
 
 /** Resumen legible de "Poner todos en camino": incluidos y excluidos CON motivo. */
@@ -134,7 +140,13 @@ function formatStartedAt(iso: string | null): string | null {
  * todo, por dónde ya se pasó. Esconder lo hecho —como hacía la versión en
  * lista— obligaba a reconstruir de memoria el recorrido recién hecho.
  */
-export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true, totals = null }: Props) {
+export function InternalRouteContent({
+  route,
+  onRefresh,
+  hasInternalRoute = true,
+  totals = null,
+  workdayFinished = false,
+}: Props) {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
@@ -144,8 +156,12 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
   // Sin ruta interna (sólo Flex) no hay "iniciada": se recuerda localmente que
   // el chofer ya despachó, para no seguir ofreciéndole el botón.
   const [dispatchedLocally, setDispatchedLocally] = useState(false);
-  const started = (route.startedAt !== null && route.finishedAt === null) || (!hasInternalRoute && dispatchedLocally);
-  const finished = route.finishedAt !== null;
+  const started =
+    !workdayFinished &&
+    ((route.startedAt !== null && route.finishedAt === null) || (!hasInternalRoute && dispatchedLocally));
+  // Jornada cerrada = ruta cerrada a los ojos del mapa, aunque lo que haya
+  // llegado sea la vista de paradas y no una ruta con `finishedAt`.
+  const finished = workdayFinished || route.finishedAt !== null;
   // Misma key en los reintentos de UN toque (timeout, 409): el servidor
   // devuelve el resumen guardado en vez de procesar dos veces.
   const dispatchKey = useRef<string | null>(null);
@@ -699,6 +715,7 @@ export function InternalRouteContent({ route, onRefresh, hasInternalRoute = true
         onStart={() => void onStartRoute()}
         onReoptimize={() => void onReoptimize()}
         onFinish={openFinishWorkday}
+        workdayFinished={workdayFinished}
         insetBottom={insets.bottom}
       />
 

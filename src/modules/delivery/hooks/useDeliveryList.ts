@@ -5,7 +5,7 @@ import { fetchShipmentsToday, type TodayShipmentRow } from '@core/api/shipments'
 import { useDriverDayStore, useSyncRejectionStore } from '@core/sync';
 
 import { pickNextShipmentId, shipmentDriverPhaseIndex } from '../deliveryStatus';
-import { countRows, FILTER_LABEL, rowsForFilter, type WorkdayFilter } from '../workdayView';
+import { countRows, FILTER_LABEL, isFlexRow, rowsForFilter, type WorkdayFilter } from '../workdayView';
 
 export type DeliveryListSection = { title: string; data: TodayShipmentRow[] };
 
@@ -86,12 +86,19 @@ export function useDeliveryList() {
     if (filter !== 'pending') {
       return rows.length > 0 ? [{ title: FILTER_LABEL[filter], data: rows }] : [];
     }
-    // Pendientes: primero lo que ya salió a reparto, después lo que falta salir.
-    const onTheWay = rows.filter((r) => shipmentDriverPhaseIndex(r.status) >= 1);
-    const notYet = rows.filter((r) => shipmentDriverPhaseIndex(r.status) < 1);
+    // Pendientes, en el orden en que el chofer puede actuar sobre ellos:
+    // primero lo que ya salió, después lo que falta salir, y al final los Flex,
+    // que no dependen de él — los cierra Mercado Libre. Tenerlos mezclados con
+    // lo propio hacía que la jornada nunca llegara visualmente a cero por algo
+    // que no tenía cómo resolver.
+    const own = rows.filter((r) => !isFlexRow(r));
+    const flexWaiting = rows.filter(isFlexRow);
+    const onTheWay = own.filter((r) => shipmentDriverPhaseIndex(r.status) >= 1);
+    const notYet = own.filter((r) => shipmentDriverPhaseIndex(r.status) < 1);
     return [
       { title: 'En camino', data: onTheWay },
       { title: 'Por salir', data: notYet },
+      { title: 'Esperando a Mercado Libre', data: flexWaiting },
     ].filter((sec) => sec.data.length > 0);
   }, [shipments, filter]);
 

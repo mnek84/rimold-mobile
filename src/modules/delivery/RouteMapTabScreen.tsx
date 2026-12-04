@@ -11,6 +11,7 @@ import {
   fetchDriverStops,
   type DriverDayTotals,
   type DriverRouteView,
+  type DriverStopsWorkday,
 } from '@core/api/routes';
 import { useDriverDayStore, useSyncRejectionStore } from '@core/sync';
 import { useTheme, type AppTheme } from '@theme';
@@ -55,6 +56,8 @@ export function RouteMapTabScreen() {
   const [route, setRoute] = useState<DriverRouteView | null>(null);
   const [hasInternalRoute, setHasInternalRoute] = useState(false);
   const [totals, setTotals] = useState<DriverDayTotals | null>(null);
+  const [workday, setWorkday] = useState<DriverStopsWorkday | null>(null);
+  const [deferredCount, setDeferredCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,18 +71,37 @@ export function RouteMapTabScreen() {
     }
     setError(null);
     try {
-      // EN ORDEN, no en paralelo: armar la ruta del día puede mover a hoy un
-      // envío que estaba anclado a una ruta vieja (y cerrar su parada vieja).
-      // Leídas en paralelo, las paradas podían llegar ANTES de ese cambio y el
-      // mapa mostraba la foto anterior hasta el próximo foco.
-      const [routeRes] = await Promise.allSettled([createDriverRoute()]);
-      const [stopsRes] = await Promise.allSettled([fetchDriverStops()]);
+      // La jornada se lee PRIMERO: con el día ya finalizado no se vuelve a
+      // armar la ruta. Armarla es lo que hacía reaparecer los envíos — cada
+      // foco de esta pestaña llamaba `POST /driver/routes`, que levanta lo
+      // asignado sin ruta y crea una ruta nueva activa, reabriendo la jornada
+      // que el chofer acababa de cerrar.
+      const [firstStops] = await Promise.allSettled([fetchDriverStops()]);
+      const alreadyFinished =
+        firstStops.status === 'fulfilled' && firstStops.value.workday?.isFinished === true;
 
-      const internal = routeRes.status === 'fulfilled' ? routeRes.value : null;
-      if (routeRes.status === 'rejected' && !isNoShipmentsError(routeRes.reason)) {
-        throw routeRes.reason;
+      let internal: DriverRouteView | null = null;
+      let day = firstStops.status === 'fulfilled' ? firstStops.value : null;
+
+      if (!alreadyFinished) {
+        // EN ORDEN, no en paralelo: armar la ruta del día puede mover a hoy un
+        // envío que estaba anclado a una ruta vieja (y cerrar su parada vieja).
+        // Leídas en paralelo, las paradas podían llegar ANTES de ese cambio y el
+        // mapa mostraba la foto anterior hasta el próximo foco.
+        const [routeRes] = await Promise.allSettled([createDriverRoute()]);
+        if (routeRes.status === 'rejected' && !isNoShipmentsError(routeRes.reason)) {
+          throw routeRes.reason;
+        }
+        internal = routeRes.status === 'fulfilled' ? routeRes.value : null;
+
+        const [stopsRes] = await Promise.allSettled([fetchDriverStops()]);
+        if (stopsRes.status === 'fulfilled') {
+          day = stopsRes.value;
+        }
       }
-      const day = stopsRes.status === 'fulfilled' ? stopsRes.value : null;
+
+      setWorkday(day?.workday ?? null);
+      setDeferredCount(day?.deferredCount ?? 0);
 
       const stops = day !== null ? day.stops : (internal?.stops ?? []);
       if (stops.length === 0) {
@@ -186,12 +208,24 @@ export function RouteMapTabScreen() {
   }
 
   if (empty || route === null || route.stops.length === 0) {
+    // "Sin envíos asignados" después de haber cerrado el día es la misma
+    // pantalla que ve quien nunca tuvo nada, y no dice qué pasó con los bultos
+    // que no salieron. Finalizada, la pantalla lo cuenta.
+    const finished = workday?.isFinished === true;
     return (
       <View style={[styles.empty, emptyPadding]}>
-        <Ionicons name="map-outline" size={48} color={theme.colors.muted} />
-        <Text style={styles.emptyTitle}>Sin envíos asignados</Text>
+        <Ionicons
+          name={finished ? 'checkmark-done-outline' : 'map-outline'}
+          size={48}
+          color={finished ? theme.colors.primary : theme.colors.muted}
+        />
+        <Text style={styles.emptyTitle}>{finished ? 'Jornada finalizada' : 'Sin envíos asignados'}</Text>
         <Text style={styles.emptySubtitle}>
-          Cuando tengas envíos asignados vas a ver todas tus paradas en el mapa.
+          {finished
+            ? deferredCount > 0
+              ? `Ya cerraste el día. ${deferredCount === 1 ? 'Queda 1 paquete que no salió' : `Quedan ${deferredCount} paquetes que no salieron`} y vuelve${deferredCount === 1 ? '' : 'n'} a tu próxima jornada.`
+              : 'Ya cerraste el día. No te quedó nada pendiente.'
+            : 'Cuando tengas envíos asignados vas a ver todas tus paradas en el mapa.'}
         </Text>
         <View style={styles.actions}>
           <Button variant="outline" size="lg" onPress={() => void sync('initial')}>
@@ -227,6 +261,7 @@ export function RouteMapTabScreen() {
     >
       <InternalRouteContent
         route={route}
+        workdayFinished={workday?.isFinished === true}
         onRefresh={onRefresh}
         hasInternalRoute={hasInternalRoute}
         totals={totals}
