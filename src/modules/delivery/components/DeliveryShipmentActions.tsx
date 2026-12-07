@@ -12,6 +12,11 @@ type Props = {
   onAction: (key: DriverActionKey) => void;
   /** `channel.driver_actions_allowed`; false en Flex (el estado lo informa Mercado Libre). */
   driverActionsAllowed?: boolean;
+  /**
+   * `channel.driver_failure_allowed`; true también en Flex. Por default sigue a
+   * `driverActionsAllowed`, que es lo que respondía un backend anterior.
+   */
+  driverFailureAllowed?: boolean;
 };
 
 type ActionVariant = 'primary' | 'secondary' | 'success' | 'danger';
@@ -80,31 +85,40 @@ function actionLook(t: AppTheme, variant: ActionVariant, enabled: boolean): Acti
   }
 }
 
-export function DeliveryShipmentActions({ effectiveStatusCode, onAction, driverActionsAllowed = true }: Props) {
+export function DeliveryShipmentActions({
+  effectiveStatusCode,
+  onAction,
+  driverActionsAllowed = true,
+  driverFailureAllowed = driverActionsAllowed,
+}: Props) {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  // Flex: no se ofrecen botones que el servidor no va a aplicar. Mostrarlos
-  // deshabilitados sin explicación sería peor que no mostrarlos.
-  if (!driverActionsAllowed) {
-    return (
-      <View accessibilityRole="text">
-        <Text style={styles.sectionLabel}>ACCIONES DEL ENVÍO</Text>
-        <Text style={styles.readOnlyNote}>
-          Este envío se confirma en la app Mercado Libre Flex (usá «Abrir Mercado Libre Flex» de arriba). El
-          estado se actualiza solo cuando Mercado Libre lo informa: desde esta app no se puede marcar en
-          camino, entregado ni fallido.
-        </Text>
-      </View>
-    );
-  }
+  // Flex: no se ofrecen los botones que el servidor no va a aplicar. Mostrarlos
+  // deshabilitados sin explicación sería peor que no mostrarlos. El fallido es
+  // la excepción: la no entrega la ve el chofer y el servidor sí la registra.
+  const actions = driverActionsAllowed
+    ? DELIVERY_DETAIL_ACTIONS
+    : DELIVERY_DETAIL_ACTIONS.filter((a) => a.key === 'fallido' && driverFailureAllowed);
 
   return (
     <View>
       <Text style={styles.sectionLabel}>ACCIONES DEL ENVÍO</Text>
+      {!driverActionsAllowed ? (
+        <Text style={styles.readOnlyNote}>
+          La entrega de este envío se confirma en la app Mercado Libre Flex (usá «Abrir Mercado Libre
+          Flex» de arriba): desde acá no se puede marcar en camino ni entregado.
+          {driverFailureAllowed ? ' Si no pudiste entregarlo, reportalo acá para que vuelva al depósito.' : ''}
+        </Text>
+      ) : null}
       <View style={styles.buttonStack}>
-        {DELIVERY_DETAIL_ACTIONS.map((action) => {
-          const enabled = isDriverActionEnabled(action.key, effectiveStatusCode, driverActionsAllowed);
+        {actions.map((action) => {
+          const enabled = isDriverActionEnabled(
+            action.key,
+            effectiveStatusCode,
+            driverActionsAllowed,
+            driverFailureAllowed,
+          );
           const look = actionLook(theme, action.variant, enabled);
           const iconName = ACTION_ICONS[action.key];
 
@@ -162,6 +176,7 @@ function createStyles(t: AppTheme) {
     readOnlyNote: {
       ...typography.body,
       color: colors.muted,
+      marginBottom: spacing.lg,
     },
     buttonStack: {
       gap: spacing.sm,

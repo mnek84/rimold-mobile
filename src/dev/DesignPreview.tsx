@@ -82,6 +82,7 @@ const OWN: ShipmentChannel = {
   addressTypeLabel: 'Residencial',
   statusAuthority: 'internal',
   driverActionsAllowed: true,
+  driverFailureAllowed: true,
   label: 'Propio',
   flexAssignment: null,
   flexAssignmentLabel: null,
@@ -95,6 +96,7 @@ const FLEX: ShipmentChannel = {
   addressTypeLabel: 'Comercial',
   statusAuthority: 'external_provider',
   driverActionsAllowed: false,
+  driverFailureAllowed: true,
   label: 'Flex · Comercial',
   flexAssignment: 'driver_only',
   flexAssignmentLabel: 'Asignado sin lote',
@@ -318,6 +320,12 @@ function renderScene(
           />
           <DeliveryShipmentTimeline steps={TIMELINE} />
           <DeliveryShipmentActions effectiveStatusCode="near_destination" onAction={noop} driverActionsAllowed />
+          <DeliveryShipmentActions
+            effectiveStatusCode="assigned"
+            onAction={noop}
+            driverActionsAllowed={false}
+            driverFailureAllowed
+          />
         </ScrollView>
       );
     case 'incident':

@@ -73,6 +73,7 @@ export function useDeliveryShipmentDetail(shipmentIdRaw: string) {
 
   const channel = useMemo(() => shipmentChannelOf(shipment), [shipment]);
   const driverActionsAllowed = channel?.driverActionsAllowed ?? true;
+  const driverFailureAllowed = channel?.driverFailureAllowed ?? driverActionsAllowed;
 
   const effectiveStatusCode = optimisticStatusCode ?? shipment?.status_code ?? null;
 
@@ -86,7 +87,7 @@ export function useDeliveryShipmentDetail(shipmentIdRaw: string) {
       if (!UUID_V4.test(shipmentId)) {
         return;
       }
-      if (!isDriverActionEnabled(key, effectiveStatusCode, driverActionsAllowed)) {
+      if (!isDriverActionEnabled(key, effectiveStatusCode, driverActionsAllowed, driverFailureAllowed)) {
         return;
       }
       if (key === 'entregado') {
@@ -114,7 +115,7 @@ export function useDeliveryShipmentDetail(shipmentIdRaw: string) {
         return cfg.optimisticCode;
       });
     },
-    [effectiveStatusCode, shipmentId, driverActionsAllowed],
+    [effectiveStatusCode, shipmentId, driverActionsAllowed, driverFailureAllowed],
   );
 
   const onDeliveredQueued = useCallback(() => {
@@ -156,6 +157,8 @@ export function useDeliveryShipmentDetail(shipmentIdRaw: string) {
     channel,
     /** false en Flex: el estado de entrega lo informa Mercado Libre. */
     driverActionsAllowed,
+    /** true también en Flex: la no entrega la presencia nuestro chofer. */
+    driverFailureAllowed,
     /** Último estado que informó Mercado Libre (sólo Flex). */
     externalStatus: shipment?.integration_state?.external_status ?? null,
     addressTypeCode: shipment?.destination?.address_type_code ?? null,

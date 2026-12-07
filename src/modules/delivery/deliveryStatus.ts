@@ -240,13 +240,18 @@ const TERMINAL = new Set(['delivered', 'returned', 'cancelled']);
  *   un envío Flex es `false`: su estado de entrega lo informa Mercado Libre y el
  *   servidor no aplica estos eventos. Default `true` para no cambiar llamadores
  *   que todavía no conocen el canal.
+ * @param driverFailureAllowed  `channel.driver_failure_allowed`. En Flex es
+ *   `true` aunque lo anterior sea `false`: avanzar hacia la entrega lo decide
+ *   Mercado Libre, pero la NO entrega la presencia nuestro chofer y el servidor
+ *   sí la aplica. Default: lo mismo que `driverActionsAllowed`.
  */
 export function isDriverActionEnabled(
   action: DriverActionKey,
   statusCode: string | null | undefined,
   driverActionsAllowed = true,
+  driverFailureAllowed = driverActionsAllowed,
 ): boolean {
-  if (!driverActionsAllowed) {
+  if (!driverActionsAllowed && !(action === 'fallido' && driverFailureAllowed)) {
     return false;
   }
   const s = (statusCode ?? '').trim().toLowerCase();

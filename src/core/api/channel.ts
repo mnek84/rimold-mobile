@@ -19,6 +19,12 @@ export type ShipmentChannel = {
   statusAuthority: 'internal' | 'external_provider';
   /** Si nuestro chofer puede mover el estado de entrega desde esta app. */
   driverActionsAllowed: boolean;
+  /**
+   * Si puede registrar una NO ENTREGA desde esta app. Es `true` también en
+   * Flex: el estado de entrega lo informa Mercado Libre, pero al portón
+   * cerrado lo ve nuestro chofer y el bulto vuelve a nuestro depósito.
+   */
+  driverFailureAllowed: boolean;
   /** "Propio", "Flex · Residencial", "Flex · Comercial", "Tiendanube"… */
   label: string;
   /**
@@ -64,6 +70,14 @@ export function parseShipmentChannel(raw: unknown, fallbackExecutionType?: unkno
         typeof o.driver_actions_allowed === 'boolean'
           ? o.driver_actions_allowed
           : statusAuthority === 'internal',
+      // Un backend anterior a este campo rechaza el fallido en Flex, así que
+      // sin el dato se cae a lo que permita el resto de la pierna de entrega.
+      driverFailureAllowed:
+        typeof o.driver_failure_allowed === 'boolean'
+          ? o.driver_failure_allowed
+          : typeof o.driver_actions_allowed === 'boolean'
+            ? o.driver_actions_allowed
+            : statusAuthority === 'internal',
       label: str(o.label, operator === 'mercadolibre_flex' ? 'Flex' : 'Propio'),
       flexAssignment:
         o.flex_assignment === 'flex_batch' || o.flex_assignment === 'driver_only' ? o.flex_assignment : null,
@@ -81,6 +95,7 @@ export function parseShipmentChannel(raw: unknown, fallbackExecutionType?: unkno
     addressTypeLabel: 'Sin clasificar',
     statusAuthority: isFlex ? 'external_provider' : 'internal',
     driverActionsAllowed: !isFlex,
+    driverFailureAllowed: !isFlex,
     label: isFlex ? 'Flex' : 'Propio',
     flexAssignment: null,
     flexAssignmentLabel: null,

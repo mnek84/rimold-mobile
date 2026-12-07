@@ -66,6 +66,7 @@ export function DeliveryDetailScreen({ route, navigation }: Props) {
                 effectiveStatusCode={detail.effectiveStatusCode}
                 onAction={detail.handleStatusAction}
                 driverActionsAllowed={detail.driverActionsAllowed}
+                driverFailureAllowed={detail.driverFailureAllowed}
               />
             </View>
           </>
