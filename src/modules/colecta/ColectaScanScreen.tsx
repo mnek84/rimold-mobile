@@ -5,24 +5,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Pressable,
   StyleSheet,
   Text,
   Vibration,
   View,
+  type ListRenderItem,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSequence,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
 import { Button, ScreenContainer } from '@components/ui';
 import { PackageProgress } from '@components/PackageProgress';
 import { QrScanner } from '@components/QrScanner';
+import {
+  ScannedItemsSheet,
+  SCANNER_MAX_HEIGHT,
+  SCANNER_MIN_HEIGHT,
+  type ScannedItemsSheetHandle,
+} from '@components/ScannedItemsSheet';
 import { playScanFeedback, prepareScanAudio } from '@core/feedback/scanFeedback';
 import { parseQrPayload } from '@core/scanner/parseQrPayload';
 import { EventType } from '@core/sync/eventTypes';
@@ -41,6 +46,7 @@ import {
 } from '@modules/colecta/colectaSessionStore';
 import { completeStop as completePickupStopApi } from '@modules/pickups/api/pickupOrders';
 import { pickupOrderKeys } from '@modules/pickups/hooks/usePickupOrders';
+import { usePickupCancelledStore } from '@modules/pickups/store/pickupCancelledStore';
 import type { ColectaStackParamList } from '@navigation/colectaStackTypes';
 import { useTheme, type AppTheme } from '@theme';
 import { useAuthStore } from '@store/useAuthStore';
@@ -91,6 +97,10 @@ function describeInvalidReason(
         : 'Sender ML no autorizado para este depósito.';
     case 'ml_unavailable':
       return 'No pudimos validar con Mercado Libre. Reintentá en unos segundos.';
+    case 'collection_cancelled':
+      // No es el paquete: el panel dio de baja la colecta entera mientras el
+      // chofer tenía el scanner abierto.
+      return 'El panel canceló esta colecta. No sigas escaneando.';
     case 'network':
       return 'Sin conexión. Reintentá cuando vuelvas a tener red.';
   }
@@ -106,6 +116,8 @@ function formatTrackingDisplay(trackingId: string): string {
   return trackingId.toUpperCase();
 }
 
+/** Alto estimado de la hoja asomada, hasta que mide el suyo en el primer layout. */
+const DEFAULT_SHEET_PEEK = 130;
 const CORNER_SIZE = 22;
 const CORNER_THICKNESS = 3;
 
@@ -155,6 +167,14 @@ export function ColectaScanScreen({ navigation, route }: Props) {
 
   const isOnline = useIsOnline();
 
+  /**
+   * El panel canceló la colecta mientras el scanner estaba abierto. Lo sabemos
+   * por el push, por Reverb o porque el propio backend rechazó un escaneo.
+   */
+  const orderCancelled = usePickupCancelledStore((s) =>
+    pickupContext === null ? false : s.cancelledOrderIds.includes(pickupContext.orderId),
+  );
+
   const [storeHydrated, setStoreHydrated] = useState(
     () => useColectaSessionStore.persist.hasHydrated(),
   );
@@ -165,21 +185,19 @@ export function ColectaScanScreen({ navigation, route }: Props) {
     duplicate: boolean;
   } | null>(null);
   const [scanError, setScanError] = useState<ScanError | null>(null);
+  const [sheetPeekHeight, setSheetPeekHeight] = useState(DEFAULT_SHEET_PEEK);
+  const sheetRef = useRef<ScannedItemsSheetHandle>(null);
   const [isValidating, setIsValidating] = useState<boolean>(false);
   const lastScannedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Locks the scanner while a backend validation is in flight (prevents double-scan races). */
   const validatingRef = useRef<boolean>(false);
   // ── Animaciones ────────────────────────────────────────────────────────
-  // Flash verde sobre el scanner cuando se escanea exitosamente
+  // Flash verde sobre el scanner cuando se escanea exitosamente.
+  // El rebote del contador lo hace la hoja: el contador vive en su agarre.
   const scanFlashOpacity = useSharedValue(0);
-  // Rebote en el contador de paquetes
-  const counterScale = useSharedValue(1);
 
   const scanFlashStyle = useAnimatedStyle(() => ({ opacity: scanFlashOpacity.value }));
-  const counterAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: counterScale.value }],
-  }));
 
   // Configurar audio mode una sola vez al montar
   useEffect(() => {
@@ -264,18 +282,12 @@ export function ColectaScanScreen({ navigation, route }: Props) {
         withTiming(0, { duration: 380 }),
       );
 
-      // Rebote del contador
-      counterScale.value = withSequence(
-        withSpring(1.3, { damping: 3, stiffness: 320 }),
-        withSpring(1, { damping: 8, stiffness: 180 }),
-      );
-
       // Último escaneo visible por 3 segundos
       if (lastScannedTimerRef.current !== null) clearTimeout(lastScannedTimerRef.current);
       setLastScanned({ trackingId, source, duplicate: false });
       lastScannedTimerRef.current = setTimeout(() => setLastScanned(null), 3000);
     },
-    [scanFlashOpacity, counterScale],
+    [scanFlashOpacity],
   );
 
   /**
@@ -301,12 +313,23 @@ export function ColectaScanScreen({ navigation, route }: Props) {
     if (scanErrorTimerRef.current !== null) clearTimeout(scanErrorTimerRef.current);
     setScanError(error);
     setLastScanned(null);
+    // Unico caso en que la hoja se mueve sola: desplegada taparia el banner
+    // rojo, y un rechazo que nadie ve es un paquete que se queda en el local.
+    sheetRef.current?.snapTo('peek');
     scanErrorTimerRef.current = setTimeout(() => setScanError(null), 4500);
   }, []);
 
   const onScan = useCallback(
     (raw: string) => {
       if (validatingRef.current) return;
+
+      if (orderCancelled) {
+        triggerScanError({
+          reason: 'collection_cancelled',
+          message: describeInvalidReason('collection_cancelled', {}),
+        });
+        return;
+      }
 
       // Guard con feedback: si falta contexto (sesión no inicializada, warehouse
       // sin business_id en pickup flow con datos legacy), avisamos en vez de
@@ -364,6 +387,15 @@ export function ColectaScanScreen({ navigation, route }: Props) {
           const scanSource = scanSourceFromParse(trimmed);
 
           if (!result.valid) {
+            // El backend es la red por si el aviso no llegó (sin señal, app en
+            // background): a partir de acá la pantalla se bloquea sola.
+            if (result.reason === 'collection_cancelled' && pickupContext !== null) {
+              usePickupCancelledStore.getState().announce({
+                orderId: pickupContext.orderId,
+                reason: null,
+                wasOnTheRoad: true,
+              });
+            }
             triggerScanError({
               reason: result.reason,
               message: describeInvalidReason(result.reason, {
@@ -452,6 +484,8 @@ export function ColectaScanScreen({ navigation, route }: Props) {
       triggerDuplicateFeedback,
       triggerScanError,
       markCollectionStartedEmitted,
+      orderCancelled,
+      pickupContext,
       authUser?.id,
       authUser?.name,
     ],
@@ -500,6 +534,19 @@ export function ColectaScanScreen({ navigation, route }: Props) {
     },
     [collectionId, isOnline, removeScannedItem, triggerScanError],
   );
+
+  /**
+   * Salida de una colecta cancelada. La sesión se limpia sólo si no quedó nada
+   * escaneado: tirar bultos que el chofer sí pasó —y que la cola todavía no
+   * sincronizó— los borra sin que nadie se entere.
+   */
+  const onLeaveCancelled = useCallback(() => {
+    if (useColectaSessionStore.getState().items.length === 0) {
+      clearColectaSession();
+      clearColectaSelection();
+    }
+    navigation.goBack();
+  }, [clearColectaSession, clearColectaSelection, navigation]);
 
   const onFinalize = useCallback(() => {
     if (collectionId == null) return;
@@ -576,8 +623,115 @@ export function ColectaScanScreen({ navigation, route }: Props) {
 
   if (clientId === '' || warehouseId === '' || collectionId == null) return null;
 
+  // Colecta dada de baja desde el panel: la pantalla deja de ser un scanner.
+  // Esconder el visor es el punto — mientras esté a la vista, el chofer sigue
+  // apuntando a etiquetas y cada beep es un bulto que nadie va a recibir.
+  if (orderCancelled) {
+    return (
+      <ScreenContainer contentContainerStyle={styles.centered}>
+        <Ionicons name="close-circle" size={56} color={theme.colors.danger} />
+        <Text style={styles.cancelledTitle}>El panel canceló esta colecta</Text>
+        <Text style={styles.cancelledBody}>
+          No escanees más bultos. Si estás en el cliente, avisá al panel antes de levantar
+          nada.
+        </Text>
+        {items.length > 0 ? (
+          <Text style={styles.cancelledBody}>
+            Quedaron {items.length} bulto{items.length === 1 ? '' : 's'} escaneado
+            {items.length === 1 ? '' : 's'} en el teléfono. Decíselo al panel.
+          </Text>
+        ) : null}
+        <Button variant="primary" size="lg" onPress={onLeaveCancelled}>
+          Volver
+        </Button>
+      </ScreenContainer>
+    );
+  }
+
+  const renderScannedRow: ListRenderItem<ColectaSessionItem> = useCallback(
+    ({ item, index }) => (
+        <Pressable
+          onLongPress={() => onRemoveItem(item)}
+          delayLongPress={450}
+          android_ripple={{ color: theme.colors.overlay }}
+          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+          accessibilityRole="button"
+          accessibilityHint="Mantené presionado para quitar este paquete de la colecta"
+        >
+          <View style={styles.rowBadge}>
+            <Text style={styles.rowNum}>{index + 1}</Text>
+          </View>
+          <Ionicons name="cube" size={16} color={theme.colors.primary} />
+          <View style={styles.rowTextWrap}>
+            <Text style={styles.rowText} numberOfLines={1}>
+              {formatTrackingDisplay(item.trackingId)}
+            </Text>
+            {item.packageIndex != null && (item.packageTotal ?? 1) > 1 ? (
+              <Text style={styles.rowBulto} numberOfLines={1}>
+                Bulto {item.packageIndex}/{item.packageTotal}
+              </Text>
+            ) : null}
+          </View>
+          {(item.source === 'flex' || item.source === 'interno') && (
+            <View
+              style={[
+                styles.sourcePill,
+                item.source === 'flex' ? styles.sourcePillFlex : styles.sourcePillInterno,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.sourcePillText,
+                  item.source === 'flex' ? styles.sourcePillTextFlex : styles.sourcePillTextInterno,
+                ]}
+                maxFontSizeMultiplier={1.3}
+              >
+                {item.source === 'flex' ? 'FLEX' : 'INTERNO'}
+              </Text>
+            </View>
+          )}
+          <Ionicons name="ellipsis-vertical" size={14} color={theme.colors.muted} />
+        </Pressable>
+    ),
+    [onRemoveItem, styles, theme.colors.overlay, theme.colors.primary],
+  );
+
+  /*
+    "Finalizar colecta" va pegado al agarre de la hoja, no en la columna: con la
+    hoja desplegada quedaria tapado, y es la accion con la que termina el
+    trabajo. El contador vive ahora en el agarre (lo renderiza la hoja).
+  */
+  const sheetHeader = (
+    <Button variant="primary" size="lg" onPress={onFinalize}>
+      Finalizar colecta
+    </Button>
+  );
+
   return (
-    <ScreenContainer>
+    <ScreenContainer
+      contentContainerStyle={styles.screenContent}
+      overlay={
+        <ScannedItemsSheet
+          controlRef={sheetRef}
+          title="Escaneados"
+          count={items.length}
+          countLabel={(n) => (n === 1 ? 'bulto' : 'bultos')}
+          data={items}
+          keyExtractor={(item, i) => `${colectaItemKey(item)}-${i}`}
+          renderItem={renderScannedRow}
+          header={sheetHeader}
+          onPeekHeightChange={setSheetPeekHeight}
+          autoScrollToEnd
+          emptyComponent={
+            <View style={styles.emptyWrap}>
+              <Ionicons name="cube-outline" size={36} color={theme.colors.muted} />
+              <Text style={styles.emptyText}>Aún no escaneaste paquetes</Text>
+              <Text style={styles.emptyHint}>Los paquetes aparecerán aquí</Text>
+            </View>
+          }
+        />
+      }
+    >
       {/* ── Header: cliente y depósito — sin UUIDs ── */}
       <View style={styles.header}>
         <View style={styles.headerRow}>
@@ -678,14 +832,6 @@ export function ColectaScanScreen({ navigation, route }: Props) {
         </View>
       )}
 
-      {/* ── Contador con animación de rebote ── */}
-      <Animated.View style={[styles.counterCard, counterAnimStyle]}>
-        <Text style={styles.counterNumber}>{items.length}</Text>
-        <Text style={styles.counterUnit}>{items.length === 1 ? 'bulto' : 'bultos'}</Text>
-        <View style={styles.counterSpacer} />
-        <Ionicons name="cube-outline" size={20} color={theme.colors.muted} />
-      </Animated.View>
-
       {/* ── Progreso por bulto del último envío escaneado ── */}
       {lastShipmentProgress != null ? (
         <PackageProgress
@@ -695,68 +841,8 @@ export function ColectaScanScreen({ navigation, route }: Props) {
         />
       ) : null}
 
-      {/* ── Finalizar ── */}
-      <Button variant="primary" size="lg" onPress={onFinalize} style={styles.finalizeBtn}>
-        Finalizar colecta
-      </Button>
-
-      {/* ── Lista de paquetes escaneados ── */}
-      <FlatList
-        data={items}
-        keyExtractor={(item, i) => `${colectaItemKey(item)}-${i}`}
-        style={styles.list}
-        ListEmptyComponent={
-          <View style={styles.emptyWrap}>
-            <Ionicons name="cube-outline" size={36} color={theme.colors.muted} />
-            <Text style={styles.emptyText}>Aún no escaneaste paquetes</Text>
-            <Text style={styles.emptyHint}>Los paquetes aparecerán aquí</Text>
-          </View>
-        }
-        renderItem={({ item, index }) => (
-          <Pressable
-            onLongPress={() => onRemoveItem(item)}
-            delayLongPress={450}
-            android_ripple={{ color: theme.colors.overlay }}
-            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-            accessibilityRole="button"
-            accessibilityHint="Mantené presionado para quitar este paquete de la colecta"
-          >
-            <View style={styles.rowBadge}>
-              <Text style={styles.rowNum}>{index + 1}</Text>
-            </View>
-            <Ionicons name="cube" size={16} color={theme.colors.primary} />
-            <View style={styles.rowTextWrap}>
-              <Text style={styles.rowText} numberOfLines={1}>
-                {formatTrackingDisplay(item.trackingId)}
-              </Text>
-              {item.packageIndex != null && (item.packageTotal ?? 1) > 1 ? (
-                <Text style={styles.rowBulto} numberOfLines={1}>
-                  Bulto {item.packageIndex}/{item.packageTotal}
-                </Text>
-              ) : null}
-            </View>
-            {(item.source === 'flex' || item.source === 'interno') && (
-              <View
-                style={[
-                  styles.sourcePill,
-                  item.source === 'flex' ? styles.sourcePillFlex : styles.sourcePillInterno,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.sourcePillText,
-                    item.source === 'flex' ? styles.sourcePillTextFlex : styles.sourcePillTextInterno,
-                  ]}
-                  maxFontSizeMultiplier={1.3}
-                >
-                  {item.source === 'flex' ? 'FLEX' : 'INTERNO'}
-                </Text>
-              </View>
-            )}
-            <Ionicons name="ellipsis-vertical" size={14} color={theme.colors.muted} />
-          </Pressable>
-        )}
-      />
+      {/* Reserva el espacio que ocupa la hoja asomada. */}
+      <View style={{ height: sheetPeekHeight }} />
     </ScreenContainer>
   );
 }
@@ -771,6 +857,17 @@ function createStyles(t: AppTheme) {
       gap: spacing.md,
     },
     muted: { ...typography.caption, color: colors.muted },
+    cancelledTitle: {
+      ...typography.subtitle,
+      fontWeight: '700',
+      color: colors.text,
+      textAlign: 'center',
+    },
+    cancelledBody: {
+      ...typography.body,
+      color: colors.muted,
+      textAlign: 'center',
+    },
 
     // ── Header ────────────────────────────────────────────────────────
     header: {
@@ -792,8 +889,14 @@ function createStyles(t: AppTheme) {
     },
 
     // ── Scanner ────────────────────────────────────────────────────────
+    screenContent: {
+      paddingBottom: 0,
+    },
+
     scannerWrap: {
-      height: 230,
+      flex: 1,
+      minHeight: SCANNER_MIN_HEIGHT,
+      maxHeight: SCANNER_MAX_HEIGHT,
       borderRadius: spacing.radiusLg,
       overflow: 'hidden',
       backgroundColor: colors.media,
@@ -918,36 +1021,10 @@ function createStyles(t: AppTheme) {
     },
 
     // ── Contador ───────────────────────────────────────────────────────
-    counterCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderRadius: spacing.radiusCard,
-      borderWidth: 1,
-      borderColor: colors.border,
-      paddingVertical: spacing.md,
-      paddingHorizontal: spacing.lg,
-      marginBottom: spacing.md,
-      gap: spacing.sm,
-    },
-    counterNumber: {
-      ...typography.display,
-      fontVariant: ['tabular-nums'],
-      color: colors.primary,
-    },
-    counterUnit: {
-      ...typography.bodyStrong,
-      color: colors.muted,
-      alignSelf: 'flex-end',
-      paddingBottom: 4,
-    },
-    counterSpacer: { flex: 1 },
 
     // ── Botón ──────────────────────────────────────────────────────────
-    finalizeBtn: { marginBottom: spacing.md },
 
     // ── Lista ──────────────────────────────────────────────────────────
-    list: { flex: 1 },
     emptyWrap: {
       alignItems: 'center',
       gap: spacing.xs,

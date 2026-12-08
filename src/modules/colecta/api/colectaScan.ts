@@ -9,6 +9,7 @@ import { apiClient } from '@core/api';
  * `network` is mobile-only: surfaced when the request itself failed (offline / timeout / 5xx).
  * `ml_unavailable` es "no pudimos preguntarle a Mercado Libre", distinto de "no existe": el
  * paquete puede ser válido y decirle al chofer que no existe es el peor de los dos errores.
+ * `collection_cancelled` es "el panel dio de baja esta colecta": el problema no es el paquete.
  */
 export type ColectaScanInvalidReason =
   | 'not_found'
@@ -17,6 +18,7 @@ export type ColectaScanInvalidReason =
   | 'already_collected'
   | 'sender_not_authorized'
   | 'ml_unavailable'
+  | 'collection_cancelled'
   | 'network';
 
 export type ColectaScanSourceKind = 'existing' | 'flex_stub';
@@ -146,7 +148,8 @@ function parseFailResponse(data: RawScanResponse): ColectaScanValidationFail {
     reasonRaw === 'invalid_status' ||
     reasonRaw === 'already_collected' ||
     reasonRaw === 'sender_not_authorized' ||
-    reasonRaw === 'ml_unavailable'
+    reasonRaw === 'ml_unavailable' ||
+    reasonRaw === 'collection_cancelled'
       ? reasonRaw
       : 'not_found';
 

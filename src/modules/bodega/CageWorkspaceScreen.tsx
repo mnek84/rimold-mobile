@@ -25,6 +25,11 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { QrScanner } from '@components/QrScanner';
+import {
+  ScannedItemsSheet,
+  SCANNER_MAX_HEIGHT,
+  SCANNER_MIN_HEIGHT,
+} from '@components/ScannedItemsSheet';
 import { Button, Input, ScreenContainer, StatusBadge } from '@components/ui';
 import { fetchActiveCageSession } from '@core/api/cageSessions';
 import {
@@ -52,6 +57,8 @@ type CageScanInput = { payload: string; tracking: string; packageCode: string | 
 const SCAN_COOLDOWN_MS = 1500;
 const LAST_SCANNED_TTL_MS = 3000;
 const SCAN_ERROR_TTL_MS = 4500;
+/** Alto estimado de la hoja asomada, hasta que mide el suyo en el primer layout. */
+const DEFAULT_SHEET_PEEK = 200;
 const CORNER_SIZE = 22;
 const CORNER_THICKNESS = 3;
 
@@ -116,6 +123,7 @@ export function CageWorkspaceScreen({ navigation, route }: Props) {
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [driverSearch, setDriverSearch] = useState('');
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [sheetPeekHeight, setSheetPeekHeight] = useState(DEFAULT_SHEET_PEEK);
 
   const lastScannedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -399,8 +407,86 @@ export function CageWorkspaceScreen({ navigation, route }: Props) {
     [cageId, cageName, navigation, styles, theme.touch.hitSlop],
   );
 
+  /*
+    Las estadisticas y el cierre de jaula van PEGADOS al agarre de la hoja, no
+    en la columna: con la hoja desplegada el boton "Cerrar jaula" seguiria
+    siendo la accion que la pantalla existe para terminar, y abajo de la hoja
+    quedaria tapado.
+  */
+  const sheetHeader = (
+    <>
+      <View style={styles.statsRow}>
+        <View style={styles.statBox}>
+          <Text style={styles.statValue}>{assignedCount}</Text>
+          <Text style={styles.statLabel}>Asignados</Text>
+        </View>
+        <Animated.View style={[styles.statBox, counterStyle]}>
+          <Text style={[styles.statValue, styles.statOk]}>{scannedCount}</Text>
+          <Text style={styles.statLabel}>Escaneados</Text>
+        </Animated.View>
+        <View style={styles.statBox}>
+          <Text style={[styles.statValue, missingCount > 0 ? styles.statBad : null]}>
+            {missingCount}
+          </Text>
+          <Text style={styles.statLabel}>Faltan</Text>
+        </View>
+      </View>
+
+      {hasActiveSession ? (
+        <View style={styles.sessionLockedBanner}>
+          <Ionicons name="lock-closed-outline" size={16} color={theme.colors.muted} />
+          <Text style={styles.sessionLockedText}>Esta jaula se cierra al cerrar la sesión.</Text>
+        </View>
+      ) : (
+        <>
+          <Button
+            onPress={() => {
+              if (okCount === 0) {
+                setCloseError(null);
+                closeMutation.mutate(null);
+              } else {
+                onOpenCloseModal();
+              }
+            }}
+            disabled={detailQuery.isLoading || closeMutation.isPending}
+            loading={closeMutation.isPending}
+            style={styles.closeCageBtn}
+          >
+            {okCount === 0 ? 'Cerrar jaula' : 'Cerrar jaula y asignar conductor'}
+          </Button>
+          {closeError !== null && !closeOpen ? (
+            <Text style={styles.footerCloseErr}>{closeError}</Text>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+
   return (
-    <ScreenContainer>
+    <ScreenContainer
+      contentContainerStyle={styles.screenContent}
+      overlay={
+        <ScannedItemsSheet
+          title="Paquetes en esta jaula"
+          count={okCount}
+          countLabel={(n) => (n === 1 ? 'paquete' : 'paquetes')}
+          data={shipments}
+          keyExtractor={(sh) => sh.id}
+          renderItem={renderShipment}
+          header={sheetHeader}
+          loading={detailQuery.isLoading}
+          accessory={
+            detailQuery.isFetching ? (
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            ) : null
+          }
+          onPeekHeightChange={setSheetPeekHeight}
+          emptyComponent={
+            <Text style={styles.emptyList}>Todavía no hay paquetes. Escaneá el primero.</Text>
+          }
+        />
+      }
+    >
       <Text style={styles.cageLabel}>Jaula</Text>
       <Text style={styles.cageName}>{cageName}</Text>
 
@@ -450,23 +536,6 @@ export function CageWorkspaceScreen({ navigation, route }: Props) {
         </View>
       )}
 
-      <View style={styles.statsRow}>
-        <View style={styles.statBox}>
-          <Text style={styles.statValue}>{assignedCount}</Text>
-          <Text style={styles.statLabel}>Asignados</Text>
-        </View>
-        <Animated.View style={[styles.statBox, counterStyle]}>
-          <Text style={[styles.statValue, styles.statOk]}>{scannedCount}</Text>
-          <Text style={styles.statLabel}>Escaneados</Text>
-        </Animated.View>
-        <View style={styles.statBox}>
-          <Text style={[styles.statValue, missingCount > 0 ? styles.statBad : null]}>
-            {missingCount}
-          </Text>
-          <Text style={styles.statLabel}>Faltan</Text>
-        </View>
-      </View>
-
       {missingShipments.length > 0 ? (
         // Con nombre y apellido: "29 de 30" no manda a nadie a buscar nada.
         <View style={styles.missingBanner}>
@@ -477,55 +546,8 @@ export function CageWorkspaceScreen({ navigation, route }: Props) {
         </View>
       ) : null}
 
-      {hasActiveSession ? (
-        <View style={styles.sessionLockedBanner}>
-          <Ionicons name="lock-closed-outline" size={16} color={theme.colors.muted} />
-          <Text style={styles.sessionLockedText}>
-            Esta jaula se cierra al cerrar la sesión.
-          </Text>
-        </View>
-      ) : (
-        <>
-          <Button
-            onPress={() => {
-              if (okCount === 0) {
-                setCloseError(null);
-                closeMutation.mutate(null);
-              } else {
-                onOpenCloseModal();
-              }
-            }}
-            disabled={detailQuery.isLoading || closeMutation.isPending}
-            loading={closeMutation.isPending}
-            style={styles.closeCageBtn}
-          >
-            {okCount === 0 ? 'Cerrar jaula' : 'Cerrar jaula y asignar conductor'}
-          </Button>
-          {closeError !== null && !closeOpen ? (
-            <Text style={styles.footerCloseErr}>{closeError}</Text>
-          ) : null}
-        </>
-      )}
-
-      <View style={styles.listHeaderRow}>
-        <Text style={styles.sectionLabel}>Paquetes en esta jaula</Text>
-        {detailQuery.isFetching ? <ActivityIndicator size="small" color={theme.colors.primary} /> : null}
-      </View>
-
-      {detailQuery.isLoading ? (
-        <ActivityIndicator color={theme.colors.primary} style={styles.loader} />
-      ) : (
-        <FlatList
-          data={shipments}
-          keyExtractor={(s) => s.id}
-          renderItem={renderShipment}
-          style={styles.shipList}
-          contentContainerStyle={styles.shipListContent}
-          ListEmptyComponent={
-            <Text style={styles.emptyList}>Todavía no hay paquetes. Escaneá el primero.</Text>
-          }
-        />
-      )}
+      {/* Reserva el espacio que ocupa la hoja asomada. */}
+      <View style={{ height: sheetPeekHeight }} />
 
       <Modal visible={closeOpen} animationType="fade" transparent onRequestClose={onRequestCloseModal}>
         <KeyboardAvoidingView
@@ -614,8 +636,14 @@ function createStyles(t: AppTheme) {
     },
 
     // ── Scanner ────────────────────────────────────────────────────────
+    screenContent: {
+      paddingBottom: 0,
+    },
+
     scannerWrap: {
-      height: 230,
+      flex: 1,
+      minHeight: SCANNER_MIN_HEIGHT,
+      maxHeight: SCANNER_MAX_HEIGHT,
       borderRadius: spacing.radiusCard,
       overflow: 'hidden',
       backgroundColor: colors.media,
@@ -747,7 +775,6 @@ function createStyles(t: AppTheme) {
     statsRow: {
       flexDirection: 'row',
       gap: spacing.sm,
-      marginBottom: spacing.md,
     },
     statBox: {
       flex: 1,
@@ -776,7 +803,7 @@ function createStyles(t: AppTheme) {
 
     // ── Cerrar jaula ───────────────────────────────────────────────────
     closeCageBtn: {
-      marginBottom: spacing.md,
+      marginTop: spacing.xs,
     },
     sessionLockedBanner: {
       flexDirection: 'row',
@@ -804,21 +831,9 @@ function createStyles(t: AppTheme) {
     },
 
     // ── Lista ──────────────────────────────────────────────────────────
-    listHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: spacing.xs,
-    },
     sectionLabel: {
       ...typography.bodyStrong,
       color: colors.text,
-    },
-    shipList: {
-      flex: 1,
-    },
-    shipListContent: {
-      paddingBottom: spacing.lg,
     },
     shipRow: {
       flexDirection: 'row',

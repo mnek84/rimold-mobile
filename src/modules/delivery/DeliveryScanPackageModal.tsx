@@ -7,10 +7,12 @@ import {
   StyleSheet,
   Text,
   View,
+  type ListRenderItem,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { QrScanner } from '@components/QrScanner';
+import { ScannedItemsSheet } from '@components/ScannedItemsSheet';
 import { Banner, Button } from '@components/ui';
 import { AssignScanError, assignShipmentByTracking } from '@core/api/shipments';
 import { playScanFeedback } from '@core/feedback/scanFeedback';
@@ -24,6 +26,9 @@ import {
 import { useTheme, type AppTheme, type Tone } from '@theme';
 
 import { DeliveryFailedModal } from './DeliveryFailedModal';
+
+/** Alto estimado de la hoja asomada, hasta que mide el suyo en el primer layout. */
+const DEFAULT_SHEET_PEEK = 64;
 
 type Props = {
   visible: boolean;
@@ -71,10 +76,12 @@ type ScannedItem = {
   scannedAt: number;
 };
 
-const HISTORY_VISIBLE_COUNT = 4;
+
 
 export function DeliveryScanPackageModal({ visible, onClose, onAssigned }: Props) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const [sheetPeekHeight, setSheetPeekHeight] = useState(DEFAULT_SHEET_PEEK);
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [error, setError] = useState<ErrorState | null>(null);
@@ -344,6 +351,27 @@ export function DeliveryScanPackageModal({ visible, onClose, onAssigned }: Props
     onClose();
   }, [onAssigned, onClose]);
 
+  const renderHistoryRow: ListRenderItem<ScannedItem> = useCallback(
+    ({ item: it }) => (
+      <View style={styles.historyRow}>
+        <Ionicons
+          name={dotIconFor(it.status)}
+          size={16}
+          color={dotColorFor(theme, it.status)}
+          style={styles.historyDot}
+        />
+        <Text style={styles.historyKey} numberOfLines={1}>
+          {it.trackingKey}
+          {it.packageTotal != null && it.packageTotal > 1 ? ` · ${it.packageTotal} bultos` : ''}
+        </Text>
+        <Text style={styles.historyStatus} numberOfLines={1}>
+          {statusLabelFor(it)}
+        </Text>
+      </View>
+    ),
+    [styles, theme],
+  );
+
   const hasScans = items.length > 0;
   const finalizeLabel = hasScans ? `Finalizar (${successCount})` : 'Cerrar';
 
@@ -413,16 +441,26 @@ export function DeliveryScanPackageModal({ visible, onClose, onAssigned }: Props
           </View>
         ) : null}
 
-        {hasScans ? (
-          <ScannedItemsList
-            items={items.slice(0, HISTORY_VISIBLE_COUNT)}
-            totalCount={items.length}
-            successCount={successCount}
-            errorCount={errorCount}
-            theme={theme}
-            styles={styles}
-          />
-        ) : null}
+        {/* Reserva el espacio que ocupa la hoja asomada, para que el banner de
+            error —y su "Marcar como fallida"— no queden debajo. */}
+        <View style={{ height: sheetPeekHeight }} />
+
+        <ScannedItemsSheet
+          onPeekHeightChange={setSheetPeekHeight}
+          title="Últimos escaneos"
+          count={successCount}
+          countLabel={(n) => (n === 1 ? 'asignado' : 'asignados')}
+          data={items}
+          keyExtractor={(it) => it.id}
+          renderItem={renderHistoryRow}
+          accessory={
+            errorCount > 0 ? <Text style={styles.historyMeta}>{errorCount} ✕</Text> : null
+          }
+          // Este modal trae su propio SafeAreaView y no hay tab bar debajo:
+          // acá el inset inferior sí es nuestro.
+          bottomInset={insets.bottom}
+          emptyComponent={<Text style={styles.historyEmpty}>Todavía no escaneaste nada.</Text>}
+        />
 
         {failureShipmentId !== null ? (
           <DeliveryFailedModal
@@ -437,55 +475,6 @@ export function DeliveryScanPackageModal({ visible, onClose, onAssigned }: Props
   );
 }
 
-type ScannedItemsListProps = {
-  items: ScannedItem[];
-  totalCount: number;
-  successCount: number;
-  errorCount: number;
-  theme: AppTheme;
-  styles: ReturnType<typeof createStyles>;
-};
-
-function ScannedItemsList({
-  items,
-  totalCount,
-  successCount,
-  errorCount,
-  theme,
-  styles,
-}: ScannedItemsListProps) {
-  const overflow = totalCount - items.length;
-  return (
-    <View style={styles.historyBlock}>
-      <View style={styles.historyHeader}>
-        <Text style={styles.historyTitle}>Últimos escaneos</Text>
-        <Text style={styles.historyMeta}>
-          {successCount} OK{errorCount > 0 ? ` · ${errorCount} ✕` : ''}
-        </Text>
-      </View>
-      {items.map((it) => (
-        <View key={it.id} style={styles.historyRow}>
-          <Ionicons
-            name={dotIconFor(it.status)}
-            size={16}
-            color={dotColorFor(theme, it.status)}
-            style={styles.historyDot}
-          />
-          <Text style={styles.historyKey} numberOfLines={1}>
-            {it.trackingKey}
-            {it.packageTotal != null && it.packageTotal > 1 ? ` · ${it.packageTotal} bultos` : ''}
-          </Text>
-          <Text style={styles.historyStatus} numberOfLines={1}>
-            {statusLabelFor(it)}
-          </Text>
-        </View>
-      ))}
-      {overflow > 0 ? (
-        <Text style={styles.historyOverflow}>+{overflow} más</Text>
-      ) : null}
-    </View>
-  );
-}
 
 function dotIconFor(status: ScannedItemStatus): keyof typeof Ionicons.glyphMap {
   switch (status) {
@@ -652,25 +641,10 @@ function createStyles(t: AppTheme) {
       alignSelf: 'center',
       minWidth: 220,
     },
-    historyBlock: {
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.sm,
-      paddingBottom: spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
-      backgroundColor: colors.surface,
-      gap: spacing.xs,
-    },
-    historyHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: spacing.xs,
-    },
-    historyTitle: {
-      ...typography.captionStrong,
-      color: colors.text,
-      textTransform: 'uppercase',
+    historyEmpty: {
+      ...typography.caption,
+      color: colors.muted,
+      paddingVertical: spacing.md,
     },
     historyMeta: {
       ...typography.captionStrong,
@@ -694,12 +668,6 @@ function createStyles(t: AppTheme) {
       ...typography.caption,
       color: colors.muted,
       flex: 1,
-    },
-    historyOverflow: {
-      ...typography.caption,
-      color: colors.muted,
-      alignSelf: 'flex-end',
-      marginTop: spacing.xs,
     },
   });
 }

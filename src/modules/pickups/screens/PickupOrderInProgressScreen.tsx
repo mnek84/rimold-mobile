@@ -33,6 +33,7 @@ import {
   PICKUP_ORDER_STATUS_PRESENTATION,
   PICKUP_STOP_STATUS_PRESENTATION,
 } from '../lib/pickupStatusTone';
+import { usePickupCancelledStore } from '../store/pickupCancelledStore';
 import { usePickupOrderActiveStore } from '../store/pickupOrderActiveStore';
 
 import { useColectaSessionStore } from '@modules/colecta/colectaSessionStore';
@@ -91,6 +92,19 @@ export function PickupOrderInProgressScreen({ route, navigation }: Props) {
       setActive(null);
     }
   }, [order, setActive]);
+
+  // El panel canceló la colecta: no hay nada que operar acá. El aviso lo da el
+  // modal bloqueante global (push o Reverb); se anuncia también desde acá por
+  // si el chofer abrió la pantalla sin haber recibido ninguno de los dos.
+  useEffect(() => {
+    if (order == null || order.status !== 'cancelled') return;
+    usePickupCancelledStore.getState().announce({
+      orderId: order.id,
+      reason: order.cancel_reason,
+      wasOnTheRoad: order.started_at != null,
+    });
+    navigation.replace('PickupOrdersList');
+  }, [order, navigation]);
 
   // Refetch al volver a esta pantalla (ej: al cerrar el scanner tras finalizar
   // la colecta de un stop). Sin esto la data cacheada mostraba "Continuar

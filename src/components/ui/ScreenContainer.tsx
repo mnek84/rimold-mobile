@@ -21,6 +21,13 @@ export type ScreenContainerProps = {
   edges?: Edge[];
   /** Wraps content in KeyboardAvoidingView (use with forms; iOS uses padding behavior). */
   keyboardAvoiding?: boolean;
+  /**
+   * Absolutely-positioned sibling of the content: inside the safe area but
+   * OUTSIDE the horizontal padding, so it can reach the screen edges.
+   * For bottom sheets — Yoga positions absolute children against the parent's
+   * padding box, so a sheet hung off the content View would sit inset instead.
+   */
+  overlay?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
   scrollViewProps?: Omit<ScrollViewProps, 'contentContainerStyle' | 'style' | 'children'>;
@@ -33,6 +40,7 @@ export function ScreenContainer({
   scroll = false,
   edges = DEFAULT_EDGES,
   keyboardAvoiding = false,
+  overlay,
   style,
   contentContainerStyle,
   scrollViewProps,
@@ -66,6 +74,7 @@ export function ScreenContainer({
       ) : (
         body
       )}
+      {overlay}
     </SafeAreaView>
   );
 }

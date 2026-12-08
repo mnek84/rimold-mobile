@@ -3,11 +3,11 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type ListRenderItem,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -18,6 +18,11 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { QrScanner } from '@components/QrScanner';
+import {
+  ScannedItemsSheet,
+  SCANNER_MAX_HEIGHT,
+  SCANNER_MIN_HEIGHT,
+} from '@components/ScannedItemsSheet';
 import { ScreenContainer } from '@components/ui';
 import {
   crossdockAllocate,
@@ -33,7 +38,9 @@ import { useTheme, type AppTheme } from '@theme';
 
 const SCAN_COOLDOWN_MS = 1500;
 const LAST_TTL_MS = 4500;
-const HISTORY_LIMIT = 6;
+const HISTORY_LIMIT = 50;
+/** Alto estimado de la hoja asomada, hasta que mide el suyo en el primer layout. */
+const DEFAULT_SHEET_PEEK = 72;
 
 type HistoryRow = {
   id: string;
@@ -96,6 +103,7 @@ export function CrossdockManualScreen() {
     (CrossdockAllocateResult & { barcode: string }) | null
   >(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [sheetPeekHeight, setSheetPeekHeight] = useState(DEFAULT_SHEET_PEEK);
 
   const lastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanInFlightRef = useRef(false);
@@ -245,8 +253,61 @@ export function CrossdockManualScreen() {
 
   const ready = locationId !== null && !locationsQuery.isLoading;
 
+  const renderHistoryRow: ListRenderItem<HistoryRow> = useCallback(
+    ({ item }) => (
+          <View style={styles.histRow}>
+            <Ionicons
+              name={
+                item.outcome === 'error'
+                  ? 'close-circle'
+                  : item.outcome === 'duplicate'
+                    ? 'repeat'
+                    : 'checkmark-circle'
+              }
+              size={20}
+              color={
+                item.outcome === 'error'
+                  ? theme.colors.danger
+                  : item.outcome === 'duplicate'
+                    ? theme.colors.warning
+                    : theme.colors.success
+              }
+            />
+            <View style={styles.histTextWrap}>
+              <Text style={styles.histTitle}>
+                {/*
+                  Sin asignacion, `grid` es el de EXCEPCION: repetirlo al lado
+                  del nombre leeria como un destino valido.
+                */}
+                {item.outcome === 'error'
+                  ? item.detail
+                  : item.applied
+                    ? `${item.cageName ?? `Grid ${item.grid}`} · grid ${item.grid}`
+                    : `${item.cageName ?? 'Sin jaula'} · sin asignar`}
+              </Text>
+              <Text style={styles.histSubtitle}>{item.barcode}</Text>
+            </View>
+          </View>
+    ),
+    [styles, theme.colors],
+  );
+
   return (
-    <ScreenContainer>
+    <ScreenContainer
+      contentContainerStyle={styles.screenContent}
+      overlay={
+        <ScannedItemsSheet
+          title="Últimos escaneos"
+          count={history.length}
+          countLabel={(n) => (n === 1 ? 'escaneo' : 'escaneos')}
+          data={history}
+          keyExtractor={(h) => h.id}
+          renderItem={renderHistoryRow}
+          onPeekHeightChange={setSheetPeekHeight}
+          emptyComponent={<Text style={styles.emptyList}>Sin escaneos aún.</Text>}
+        />
+      }
+    >
       <Text style={styles.headline}>Crossdocking manual</Text>
       <Text style={styles.hint}>
         Modo fallback cuando el sorter no está disponible. Escaneá el paquete y te decimos
@@ -397,48 +458,8 @@ export function CrossdockManualScreen() {
         </View>
       ) : null}
 
-      <Text style={styles.sectionLabel}>Últimos escaneos</Text>
-      <FlatList
-        data={history}
-        keyExtractor={(h) => h.id}
-        style={styles.histList}
-        ListEmptyComponent={<Text style={styles.emptyList}>Sin escaneos aún.</Text>}
-        renderItem={({ item }) => (
-          <View style={styles.histRow}>
-            <Ionicons
-              name={
-                item.outcome === 'error'
-                  ? 'close-circle'
-                  : item.outcome === 'duplicate'
-                    ? 'repeat'
-                    : 'checkmark-circle'
-              }
-              size={20}
-              color={
-                item.outcome === 'error'
-                  ? theme.colors.danger
-                  : item.outcome === 'duplicate'
-                    ? theme.colors.warning
-                    : theme.colors.success
-              }
-            />
-            <View style={styles.histTextWrap}>
-              <Text style={styles.histTitle}>
-                {/*
-                  Sin asignacion, `grid` es el de EXCEPCION: repetirlo al lado
-                  del nombre leeria como un destino valido.
-                */}
-                {item.outcome === 'error'
-                  ? item.detail
-                  : item.applied
-                    ? `${item.cageName ?? `Grid ${item.grid}`} · grid ${item.grid}`
-                    : `${item.cageName ?? 'Sin jaula'} · sin asignar`}
-              </Text>
-              <Text style={styles.histSubtitle}>{item.barcode}</Text>
-            </View>
-          </View>
-        )}
-      />
+      {/* Reserva el espacio que ocupa la hoja asomada. */}
+      <View style={{ height: sheetPeekHeight }} />
     </ScreenContainer>
   );
 }
@@ -498,8 +519,14 @@ function createStyles(t: AppTheme) {
       color: colors.text,
       flex: 1,
     },
+    screenContent: {
+      paddingBottom: 0,
+    },
+
     scannerWrap: {
-      height: 230,
+      flex: 1,
+      minHeight: SCANNER_MIN_HEIGHT,
+      maxHeight: SCANNER_MAX_HEIGHT,
       borderRadius: spacing.radiusCard,
       overflow: 'hidden',
       backgroundColor: colors.media,
@@ -595,14 +622,6 @@ function createStyles(t: AppTheme) {
       color: colors.muted,
       marginTop: spacing.xxs,
       fontFamily: 'monospace',
-    },
-    sectionLabel: {
-      ...typography.bodyStrong,
-      color: colors.text,
-      marginBottom: spacing.xs,
-    },
-    histList: {
-      flex: 1,
     },
     histRow: {
       flexDirection: 'row',

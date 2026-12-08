@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { createMobileEcho } from '@modules/notifications/lib/echoClient';
 import { useAuthStore } from '@store/useAuthStore';
 
+import { usePickupCancelledStore } from '../store/pickupCancelledStore';
 import { pickupOrderKeys } from './usePickupOrders';
 
 /**
@@ -43,6 +44,31 @@ export function usePickupOrderRealtime(orderId: string | undefined): void {
       void qc.invalidateQueries({ queryKey: pickupOrderKeys.list() });
     };
 
+    /**
+     * Cancelación desde el panel con la app abierta: el push también va a
+     * llegar, pero puede tardar. La store deduplica por orderId, así que el
+     * que llegue segundo no vuelve a abrir el modal.
+     */
+    const onStatusChanged = (payload: unknown) => {
+      invalidate('PickupOrderStatusChanged')(payload);
+
+      const data = (payload ?? {}) as {
+        current_status?: unknown;
+        previous_status?: unknown;
+      };
+      if (data.current_status !== 'cancelled') return;
+
+      usePickupCancelledStore.getState().announce({
+        orderId,
+        // El motivo viaja en la orden, no en el evento: el push lo trae, y acá
+        // el chofer lo ve igual al refrescarse el detalle.
+        reason: null,
+        wasOnTheRoad:
+          data.previous_status === 'in_progress' ||
+          data.previous_status === 'returning_to_warehouse',
+      });
+    };
+
     const channel = echo.private(channelName);
 
     // Callbacks del ciclo de vida de la subscripción — nos dice si el auth
@@ -54,7 +80,7 @@ export function usePickupOrderRealtime(orderId: string | undefined): void {
       console.warn('[realtime] error suscribiendo a', channelName, err);
     });
 
-    channel.listen('.PickupOrderStatusChanged', invalidate('PickupOrderStatusChanged'));
+    channel.listen('.PickupOrderStatusChanged', onStatusChanged);
     channel.listen('.PickupOrderAssigned', invalidate('PickupOrderAssigned'));
     channel.listen('.PickupOrderReassigned', invalidate('PickupOrderReassigned'));
     channel.listen('.PickupStopStatusChanged', invalidate('PickupStopStatusChanged'));

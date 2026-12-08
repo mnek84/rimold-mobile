@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -12,6 +12,11 @@ import Animated, {
 
 import { PackageProgress } from '@components/PackageProgress';
 import { QrScanner } from '@components/QrScanner';
+import {
+  ScannedItemsSheet,
+  SCANNER_MAX_HEIGHT,
+  SCANNER_MIN_HEIGHT,
+} from '@components/ScannedItemsSheet';
 import { ScreenContainer } from '@components/ui';
 import { newClientScanId } from '@core/api/crossdockAllocate';
 import {
@@ -44,7 +49,9 @@ function indexesFromMissing(total: number, missing: string[], tracking: string):
 const SCAN_COOLDOWN_MS = 1500;
 const LAST_SCANNED_TTL_MS = 3000;
 const SCAN_ERROR_TTL_MS = 4500;
-const HISTORY_LIMIT = 6;
+const HISTORY_LIMIT = 50;
+/** Alto estimado de la hoja asomada, hasta que mide el suyo en el primer layout. */
+const DEFAULT_SHEET_PEEK = 140;
 const CORNER_SIZE = 22;
 const CORNER_THICKNESS = 3;
 
@@ -108,6 +115,7 @@ export function WarehouseEntryScreen() {
   const [lastScanned, setLastScanned] = useState<LastScanned | null>(null);
   const [transientError, setTransientError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [sheetPeekHeight, setSheetPeekHeight] = useState(DEFAULT_SHEET_PEEK);
 
   const lastScannedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -290,8 +298,38 @@ export function WarehouseEntryScreen() {
     [styles, theme.colors],
   );
 
+  const sheetHeader = (
+    <View style={styles.statsRow}>
+      <Animated.View style={[styles.statBox, counterStyle]}>
+        <Text style={[styles.statValue, styles.statOk]}>{okCount}</Text>
+        <Text style={styles.statLabel}>Ingresados</Text>
+      </Animated.View>
+      <View style={styles.statBox}>
+        <Text style={[styles.statValue, styles.statBad]}>{errorCount}</Text>
+        <Text style={styles.statLabel}>Rechazos</Text>
+      </View>
+    </View>
+  );
+
   return (
-    <ScreenContainer>
+    <ScreenContainer
+      contentContainerStyle={styles.screenContent}
+      overlay={
+        <ScannedItemsSheet
+          title="Últimos escaneos"
+          count={okCount}
+          countLabel={(n) => (n === 1 ? 'ingresado' : 'ingresados')}
+          data={history}
+          keyExtractor={(h) => h.id}
+          renderItem={renderHistoryRow}
+          header={sheetHeader}
+          onPeekHeightChange={setSheetPeekHeight}
+          emptyComponent={
+            <Text style={styles.emptyList}>Todavía no escaneaste ningún paquete.</Text>
+          }
+        />
+      }
+    >
       <Text style={styles.headline}>Ingreso a depósito</Text>
       <Text style={styles.hint}>
         Escaneá los paquetes que llegan de la colecta: te decimos a qué jaula va cada uno.
@@ -401,27 +439,8 @@ export function WarehouseEntryScreen() {
         />
       ) : null}
 
-      <View style={styles.statsRow}>
-        <Animated.View style={[styles.statBox, counterStyle]}>
-          <Text style={[styles.statValue, styles.statOk]}>{okCount}</Text>
-          <Text style={styles.statLabel}>Ingresados</Text>
-        </Animated.View>
-        <View style={styles.statBox}>
-          <Text style={[styles.statValue, styles.statBad]}>{errorCount}</Text>
-          <Text style={styles.statLabel}>Rechazos</Text>
-        </View>
-      </View>
-
-      <Text style={styles.sectionLabel}>Últimos escaneos</Text>
-      <FlatList
-        data={history}
-        keyExtractor={(h) => h.id}
-        renderItem={renderHistoryRow}
-        style={styles.histList}
-        ListEmptyComponent={
-          <Text style={styles.emptyList}>Todavía no escaneaste ningún paquete.</Text>
-        }
-      />
+      {/* Reserva el espacio que ocupa la hoja asomada, para que nada quede debajo. */}
+      <View style={{ height: sheetPeekHeight }} />
     </ScreenContainer>
   );
 }
@@ -440,8 +459,14 @@ function createStyles(t: AppTheme) {
       marginBottom: spacing.md,
     },
 
+    screenContent: {
+      paddingBottom: 0,
+    },
+
     scannerWrap: {
-      height: 230,
+      flex: 1,
+      minHeight: SCANNER_MIN_HEIGHT,
+      maxHeight: SCANNER_MAX_HEIGHT,
       borderRadius: spacing.radiusCard,
       overflow: 'hidden',
       backgroundColor: colors.media,
@@ -582,7 +607,6 @@ function createStyles(t: AppTheme) {
     statsRow: {
       flexDirection: 'row',
       gap: spacing.sm,
-      marginBottom: spacing.md,
     },
     statBox: {
       flex: 1,
@@ -609,14 +633,6 @@ function createStyles(t: AppTheme) {
       marginTop: spacing.xs,
     },
 
-    sectionLabel: {
-      ...typography.bodyStrong,
-      color: colors.text,
-      marginBottom: spacing.xs,
-    },
-    histList: {
-      flex: 1,
-    },
     histRow: {
       flexDirection: 'row',
       alignItems: 'center',
