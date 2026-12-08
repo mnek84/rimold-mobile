@@ -68,6 +68,11 @@ type Props = {
    * de paradas y no una ruta interna.
    */
   workdayFinished?: boolean;
+  /**
+   * Paradas que el cierre de jornada mandó al historial. Sólo se usa para
+   * decirlo: el mapa dibuja lo que recibe, el filtro es del servidor.
+   */
+  archivedCount?: number;
 };
 
 /** Resumen legible de "Poner todos en camino": incluidos y excluidos CON motivo. */
@@ -146,6 +151,7 @@ export function InternalRouteContent({
   hasInternalRoute = true,
   totals = null,
   workdayFinished = false,
+  archivedCount = 0,
 }: Props) {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -215,6 +221,8 @@ export function InternalRouteContent({
   );
 
   const visitedCount = route.stops.length - pendingStops.length;
+
+  const showArchivedBanner = finished && archivedCount > 0;
 
   /**
    * La elección del chofer se agota sola.
@@ -320,6 +328,10 @@ export function InternalRouteContent({
     },
     [navigation],
   );
+
+  const openHistory = useCallback(() => {
+    navigation.navigate('Entregas', { screen: 'DeliveryHistory' });
+  }, [navigation]);
 
   const applyOptimizeResult = useCallback(
     (res: { polyline: string; duration: number; distance: number }) => {
@@ -551,6 +563,28 @@ export function InternalRouteContent({
       )}
 
       {/*
+        Cerrada la jornada el mapa deja de dibujar lo entregado, pero puede
+        seguir mostrando un Flex que Mercado Libre no confirmó. Sin esta línea,
+        el chofer ve una sola chincheta donde tenía quince y no tiene cómo
+        saber si las otras catorce se registraron.
+      */}
+      {showArchivedBanner ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${archivedCount} paradas de hoy en el historial. Abrir historial.`}
+          onPress={openHistory}
+          style={[styles.archivedBanner, { top: insets.top + 96 }]}
+        >
+          <Ionicons name="checkmark-done-outline" size={16} color={theme.colors.primaryOn} />
+          <Text style={styles.archivedBannerText} numberOfLines={2}>
+            {archivedCount === 1
+              ? 'Jornada cerrada: 1 parada en tu historial.'
+              : `Jornada cerrada: ${archivedCount} paradas en tu historial.`}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {/*
         Nada desaparece en silencio: si hay envíos que no se pueden dibujar
         (sin coordenadas, (0,0), fuera de zona, ejes invertidos) se dice
         cuántos y la lista los muestra con el motivo.
@@ -560,7 +594,7 @@ export function InternalRouteContent({
           accessibilityRole="button"
           accessibilityLabel={`${unlocatableCount} envíos sin ubicación en el mapa. Ver lista.`}
           onPress={() => setListOpen(true)}
-          style={[styles.unlocatableBanner, { top: insets.top + 96 }]}
+          style={[styles.unlocatableBanner, { top: insets.top + (showArchivedBanner ? 152 : 96) }]}
         >
           <Ionicons name="warning-outline" size={16} color={theme.colors.warningOn} />
           <Text style={styles.unlocatableBannerText} numberOfLines={2}>
@@ -761,6 +795,25 @@ function createStyles(t: AppTheme) {
     unlocatableBannerText: {
       ...typography.captionStrong,
       color: colors.warningOn,
+      flex: 1,
+    },
+    archivedBanner: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
+      zIndex: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      minHeight: touch.min,
+      borderRadius: spacing.radiusXl,
+      backgroundColor: colors.primary,
+    },
+    archivedBannerText: {
+      ...typography.captionStrong,
+      color: colors.primaryOn,
       flex: 1,
     },
     root: {

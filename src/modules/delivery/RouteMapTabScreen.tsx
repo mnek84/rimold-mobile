@@ -1,7 +1,7 @@
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import axios from 'axios';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, type AppStateStatus, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -14,6 +14,7 @@ import {
   type DriverStopsWorkday,
 } from '@core/api/routes';
 import { useDriverDayStore, useSyncRejectionStore } from '@core/sync';
+import type { MainTabNav } from '@navigation/types';
 import { useTheme, type AppTheme } from '@theme';
 
 import { NATIVE_MAP_AVAILABLE } from './map/mapRuntime';
@@ -48,6 +49,18 @@ const InternalRouteContent = lazy(() =>
 /** Mismo ritmo que el listado de Entregas mientras haya Flex abiertos. */
 const FLEX_POLL_MS = 60_000;
 
+/**
+ * Cada cuánto se mira si cambió el día. Sólo compara dos strings: lo caro —
+ * volver a pedir la jornada — pasa una vez por medianoche.
+ */
+const DAY_CHECK_MS = 60_000;
+
+/** Día local del teléfono, para detectar que cruzamos la medianoche. */
+function localDayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
 export function RouteMapTabScreen() {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -58,10 +71,13 @@ export function RouteMapTabScreen() {
   const [totals, setTotals] = useState<DriverDayTotals | null>(null);
   const [workday, setWorkday] = useState<DriverStopsWorkday | null>(null);
   const [deferredCount, setDeferredCount] = useState(0);
+  const [archivedCount, setArchivedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const syncedOnDay = useRef(localDayKey());
+  const navigation = useNavigation<MainTabNav<'RutaMapa'>>();
 
   const sync = useCallback(async (mode: 'initial' | 'refresh') => {
     if (inFlight.current) return;
@@ -102,6 +118,7 @@ export function RouteMapTabScreen() {
 
       setWorkday(day?.workday ?? null);
       setDeferredCount(day?.deferredCount ?? 0);
+      setArchivedCount(day?.archivedCount ?? 0);
 
       const stops = day !== null ? day.stops : (internal?.stops ?? []);
       if (stops.length === 0) {
@@ -137,6 +154,7 @@ export function RouteMapTabScreen() {
       }
     } finally {
       setLoading(false);
+      syncedOnDay.current = localDayKey();
       inFlight.current = false;
     }
   }, []);
@@ -166,6 +184,33 @@ export function RouteMapTabScreen() {
     lastDaySeq.current = dayChangedSeq;
     void sync('refresh');
   }, [rejectionSeq, dayChangedSeq, sync]);
+
+  // El día lo corta el servidor (`ServiceDay::today()`), pero el mapa sólo se
+  // releía al cambiar de pestaña: un chofer que deja Paradas abierta y cruza la
+  // medianoche seguía viendo la jornada de ayer. Dos disparadores, uno por
+  // cada forma de cruzarla — con el teléfono guardado y con el mapa a la vista.
+  useFocusEffect(
+    useCallback(() => {
+      const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+        if (next === 'active') {
+          void sync('refresh');
+        }
+      });
+      const t = setInterval(() => {
+        if (syncedOnDay.current === localDayKey()) return;
+        void sync('refresh');
+      }, DAY_CHECK_MS);
+
+      return () => {
+        sub.remove();
+        clearInterval(t);
+      };
+    }, [sync]),
+  );
+
+  const openHistory = useCallback(() => {
+    navigation.navigate('Entregas', { screen: 'DeliveryHistory' });
+  }, [navigation]);
 
   // Los Flex los cierra Mercado Libre por webhook, sin que la app haga nada:
   // mientras quede alguno abierto y la pestaña esté a la vista, se relee cada
@@ -227,7 +272,24 @@ export function RouteMapTabScreen() {
               : 'Ya cerraste el día. No te quedó nada pendiente.'
             : 'Cuando tengas envíos asignados vas a ver todas tus paradas en el mapa.'}
         </Text>
+        {/*
+          El mapa vacío no puede ser la única señal de que el día se registró:
+          así leído, "cerraste el día" y doce paradas desaparecidas es lo mismo
+          que un día que nunca existió. El contador lo dice y el botón lo prueba.
+        */}
+        {finished && archivedCount > 0 ? (
+          <Text style={styles.emptySubtitle}>
+            {archivedCount === 1
+              ? 'La parada de hoy ya está en tu historial.'
+              : `Las ${archivedCount} paradas de hoy ya están en tu historial.`}
+          </Text>
+        ) : null}
         <View style={styles.actions}>
+          {finished && archivedCount > 0 ? (
+            <Button variant="primary" size="lg" onPress={openHistory}>
+              Ver historial
+            </Button>
+          ) : null}
           <Button variant="outline" size="lg" onPress={() => void sync('initial')}>
             Actualizar
           </Button>
@@ -262,6 +324,7 @@ export function RouteMapTabScreen() {
       <InternalRouteContent
         route={route}
         workdayFinished={workday?.isFinished === true}
+        archivedCount={archivedCount}
         onRefresh={onRefresh}
         hasInternalRoute={hasInternalRoute}
         totals={totals}

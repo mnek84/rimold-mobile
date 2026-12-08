@@ -119,6 +119,13 @@ export type DriverStopsView = {
   workday: DriverStopsWorkday | null;
   /** Apartados para la próxima jornada: nunca salieron. No son trabajo de hoy. */
   deferredCount: number;
+  /**
+   * Paradas que el cierre de jornada sacó del mapa: ya son historial.
+   *
+   * No se esconden — el chofer tiene que poder ver que su día quedó
+   * registrado. Con un backend viejo llega 0 y nada cambia.
+   */
+  archivedCount: number;
 };
 
 export type DispatchOutcomeRow = {
@@ -461,6 +468,7 @@ export function parseDriverStops(data: unknown): DriverStopsView {
         ? { isFinished: wd.is_finished === true, finishedAt: str(wd.finished_at) }
         : null,
     deferredCount: Array.isArray(o.deferred) ? o.deferred.length : 0,
+    archivedCount: Array.isArray(o.archived) ? o.archived.length : 0,
     totals: {
       stale: toFiniteNumber(addressOf(t.workload).stale) ?? 0,
       eligible: toFiniteNumber(t.eligible) ?? 0,
