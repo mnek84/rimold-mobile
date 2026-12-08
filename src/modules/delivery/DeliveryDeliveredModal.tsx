@@ -169,12 +169,12 @@ export function DeliveryDeliveredModal({
     if (isFlex) {
       return;
     }
-    if (dni.trim() === '') {
-      Alert.alert('Datos', 'Ingresá el DNI.');
-      return;
-    }
     if (receiverName.trim() === '') {
       Alert.alert('Datos', 'Ingresá el nombre del receptor.');
+      return;
+    }
+    if (dni.trim() === '') {
+      Alert.alert('Datos', 'Ingresá el DNI.');
       return;
     }
     submitIntentRef.current = true;
@@ -216,20 +216,20 @@ export function DeliveryDeliveredModal({
               <Text style={styles.sectionTitle}>Datos del receptor</Text>
 
               <Input
+                label="Nombre"
+                containerStyle={styles.field}
+                value={receiverName}
+                onChangeText={setReceiverName}
+                placeholder="Nombre completo"
+              />
+
+              <Input
                 label="DNI"
                 containerStyle={styles.field}
                 value={dni}
                 onChangeText={setDni}
                 placeholder="Número de documento"
                 keyboardType="default"
-              />
-
-              <Input
-                label="Nombre"
-                containerStyle={styles.field}
-                value={receiverName}
-                onChangeText={setReceiverName}
-                placeholder="Nombre completo"
               />
 
               <Text style={styles.label}>Vínculo</Text>

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { pickPhotoFromGallery } from '@core/media/compressPhoto';
 import { PhotoCaptureModal, type PhotoCaptureResult } from '@core/media/PhotoCaptureModal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -44,6 +45,7 @@ export function DeliveryFailedModal({ visible, shipmentId, onClose, onQueued }: 
   const [note, setNote] = useState('');
   const [photo, setPhoto] = useState<PhotoCaptureResult | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [galleryBusy, setGalleryBusy] = useState(false);
 
   useEffect(() => {
     if (!visible) {
@@ -52,6 +54,7 @@ export function DeliveryFailedModal({ visible, shipmentId, onClose, onQueued }: 
     setNote('');
     setPhoto(null);
     setCameraOpen(false);
+    setGalleryBusy(false);
   }, [visible]);
 
   useEffect(() => {
@@ -72,6 +75,30 @@ export function DeliveryFailedModal({ visible, shipmentId, onClose, onQueued }: 
     setPhoto(result);
     setCameraOpen(false);
   }, []);
+
+  // Cámara y galería son caminos alternativos para el mismo adjunto: el chofer
+  // que ya sacó la foto con la app de fotos no tiene por qué volver a sacarla.
+  const handlePickFromGallery = useCallback(() => {
+    if (galleryBusy) {
+      return;
+    }
+    setGalleryBusy(true);
+    void pickPhotoFromGallery(
+      'Se necesita acceso a la galería para adjuntar la foto del intento de entrega.',
+    )
+      .then((result) => {
+        if (result.ok) {
+          setPhoto(result.photo);
+        }
+      })
+      .catch((err) => {
+        console.warn('[DeliveryFailedModal.pickFromGallery]', err);
+        Alert.alert('Foto', 'No se pudo usar esa imagen. Probá con otra o sacá la foto.');
+      })
+      .finally(() => {
+        setGalleryBusy(false);
+      });
+  }, [galleryBusy]);
 
   const clearPhoto = useCallback(() => setPhoto(null), []);
 
@@ -219,10 +246,27 @@ export function DeliveryFailedModal({ visible, shipmentId, onClose, onQueued }: 
             <Text style={[styles.sectionTitle, styles.sectionSpaced]}>
               Foto <Text style={styles.requiredMark}>*</Text>
             </Text>
-            <Text style={styles.hint}>Requerida como respaldo del intento de entrega.</Text>
+            <Text style={styles.hint}>
+              Requerida como respaldo del intento de entrega. Sacala con la cámara o elegí una de la
+              galería.
+            </Text>
             <View style={styles.photoRow}>
-              <Button variant="secondary" icon="camera-outline" onPress={openCamera}>
+              <Button
+                variant="secondary"
+                icon="camera-outline"
+                onPress={openCamera}
+                disabled={galleryBusy}
+              >
                 {photo != null ? 'Cambiar foto' : 'Tomar foto'}
+              </Button>
+              <Button
+                variant="secondary"
+                icon="images-outline"
+                onPress={handlePickFromGallery}
+                loading={galleryBusy}
+                disabled={galleryBusy}
+              >
+                {photo != null ? 'Cambiar por una de galería' : 'Elegir de galería'}
               </Button>
               {photo != null ? (
                 <Button variant="ghost" icon="trash-outline" onPress={clearPhoto}>

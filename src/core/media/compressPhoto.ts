@@ -34,17 +34,25 @@ export type PhotoResult =
   | { ok: true; dataUrl: string }
   | { ok: false; reason: 'cancelled' | 'permission_denied' };
 
+/** Compressed JPEG: payload-safe data URL plus the local file for on-screen preview. */
+export type CompressedPhoto = {
+  /** `data:image/jpeg;base64,...` URL, safe to embed in the event payload. */
+  dataUrl: string;
+  /** Local `file://` URI of the compressed JPEG — safe to feed to <Image>. */
+  previewUri: string;
+};
+
 /**
- * Resize a captured image to {@link MAX_SIDE_PX} on the longest side and
- * return a `data:image/jpeg;base64,...` URL. Throws {@link PhotoCaptureError}
- * on failure. Callers already hold the URI (e.g. from CameraView's
- * `takePictureAsync`) so no picker is involved.
+ * Resize an image to {@link MAX_SIDE_PX} on the longest side and return both
+ * the data URL and the on-disk file. Throws {@link PhotoCaptureError} on
+ * failure. Callers already hold the URI (e.g. from CameraView's
+ * `takePictureAsync` or the gallery picker) so no picker is involved.
  */
-export async function compressCapturedPhoto(
+async function compressToJpeg(
   uri: string,
   width?: number | null,
   height?: number | null,
-): Promise<string> {
+): Promise<CompressedPhoto> {
   // Some Android release builds return 0/undefined dimensions for freshly
   // captured camera frames. Fall back to width-only resize.
   const w = width ?? 0;
@@ -98,7 +106,69 @@ export async function compressCapturedPhoto(
     throw new PhotoCaptureError('encode_failed');
   }
 
-  return `data:image/jpeg;base64,${base64}`;
+  return {
+    dataUrl: `data:image/jpeg;base64,${base64}`,
+    previewUri: manipulated.uri,
+  };
+}
+
+/**
+ * Resize a captured image to {@link MAX_SIDE_PX} on the longest side and
+ * return a `data:image/jpeg;base64,...` URL. Throws {@link PhotoCaptureError}
+ * on failure.
+ */
+export async function compressCapturedPhoto(
+  uri: string,
+  width?: number | null,
+  height?: number | null,
+): Promise<string> {
+  const photo = await compressToJpeg(uri, width, height);
+  return photo.dataUrl;
+}
+
+export type GalleryPickResult =
+  | { ok: true; photo: CompressedPhoto }
+  | { ok: false; reason: 'cancelled' | 'permission_denied' };
+
+/**
+ * Pick an existing image from the device gallery and compress it to the same
+ * budget as a camera capture. Gallery originals are full-resolution, so the
+ * resize is not optional: the backend caps each payload string at ~195 KB.
+ *
+ * Unlike `launchCameraAsync`, `launchImageLibraryAsync` is reliable on Android
+ * release builds — the picker Activity returns its result through the normal
+ * `onActivityResult` path, without the camera intent's recreation problem.
+ */
+export async function pickPhotoFromGallery(
+  permissionPrompt?: string,
+): Promise<GalleryPickResult> {
+  let asset: ImagePicker.ImagePickerAsset;
+
+  try {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        'Permisos requeridos',
+        permissionPrompt ?? 'Se necesita acceso a la galería para adjuntar la foto.',
+      );
+      return { ok: false, reason: 'permission_denied' };
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: CAPTURE_QUALITY,
+    });
+    if (result.canceled || result.assets[0] == null) {
+      return { ok: false, reason: 'cancelled' };
+    }
+    asset = result.assets[0];
+  } catch (e) {
+    throw new PhotoCaptureError('picker_failed', e);
+  }
+
+  const photo = await compressToJpeg(asset.uri, asset.width, asset.height);
+  return { ok: true, photo };
 }
 
 /**
