@@ -2,6 +2,7 @@ import type { JSX } from 'react';
 
 import { PickupCancelledModal } from '@modules/pickups/components/PickupCancelledModal';
 
+import { PushPermissionNotice } from './components/PushPermissionNotice';
 import { UrgentAlertModal } from './components/UrgentAlertModal';
 import { useNotificationListener } from './hooks/useNotificationListener';
 
@@ -15,6 +16,7 @@ export function NotificationListener(): JSX.Element {
   return (
     <>
       <UrgentAlertModal />
+      <PushPermissionNotice />
       <PickupCancelledModal />
     </>
   );

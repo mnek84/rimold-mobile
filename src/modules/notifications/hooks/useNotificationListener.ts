@@ -7,7 +7,7 @@ import { pickupOrderKeys } from '@modules/pickups/hooks/usePickupOrders';
 import { usePickupCancelledStore } from '@modules/pickups/store/pickupCancelledStore';
 import { useAuthStore } from '@store/useAuthStore';
 
-import { registerForPushNotifications } from '../lib/registerForPushNotifications';
+import { usePushRegistration } from './usePushRegistration';
 import {
   useAdminMessagesStore,
   type AdminMessage,
@@ -49,7 +49,7 @@ function extractAdminMessage(
 
 /**
  * Escucha notificaciones push mientras el usuario está autenticado:
- *  - Registra el ExpoPushToken en el backend al primer mount autenticado.
+ *  - Delega en `usePushRegistration` el alta y el mantenimiento del token.
  *  - Cuando llega un push con `data.type === 'pickup_assigned'`, invalida las
  *    queries de pickup orders para refrescar el listado sin esperar al polling.
  *  - Con `data.type === 'pickup_cancelled'` hace lo mismo y además levanta el
@@ -66,15 +66,13 @@ export function useNotificationListener(): void {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const handleAdminMessage = useAdminMessagesStore((s) => s.handleMessage);
 
+  // Registro del push token de este teléfono: login, foreground y rotación.
+  usePushRegistration();
+
   useAdminMessageChannel();
   // Entregas y Paradas se refrescan cuando el backend cambia la jornada
   // (webhook de ML, panel, entrega sincronizada) sin esperar al sondeo.
   useDriverWorkloadRealtime();
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    void registerForPushNotifications();
-  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;

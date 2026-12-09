@@ -4,6 +4,12 @@ export type RegisterPushTokenInput = {
   expo_token: string;
   platform?: 'ios' | 'android' | 'web';
   device_name?: string;
+  /**
+   * Id estable del equipo (el mismo del vínculo de login QR). Permite al backend
+   * dar de baja el token anterior *de este teléfono* cuando Expo lo rota, sin
+   * tocar los de los otros teléfonos del mismo chofer.
+   */
+  device_id?: string;
 };
 
 /**
