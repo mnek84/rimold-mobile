@@ -612,6 +612,60 @@ export function ColectaScanScreen({ navigation, route }: Props) {
     );
   }, [collectionId, clearColectaSession, clearColectaSelection, navigation, queryClient]);
 
+  /*
+    Va antes de cualquier return temprano: debajo de ellos seria un hook
+    condicional, y al limpiar la sesion en "Finalizar colecta" el render
+    siguiente sale por el return de arriba con un hook menos y React tira.
+  */
+  const renderScannedRow: ListRenderItem<ColectaSessionItem> = useCallback(
+    ({ item, index }) => (
+      <Pressable
+        onLongPress={() => onRemoveItem(item)}
+        delayLongPress={450}
+        android_ripple={{ color: theme.colors.overlay }}
+        style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+        accessibilityRole="button"
+        accessibilityHint="Mantené presionado para quitar este paquete de la colecta"
+      >
+        <View style={styles.rowBadge}>
+          <Text style={styles.rowNum}>{index + 1}</Text>
+        </View>
+        <Ionicons name="cube" size={16} color={theme.colors.primary} />
+        <View style={styles.rowTextWrap}>
+          <Text style={styles.rowText} numberOfLines={1}>
+            {formatTrackingDisplay(item.trackingId)}
+          </Text>
+          {item.packageIndex != null && (item.packageTotal ?? 1) > 1 ? (
+            <Text style={styles.rowBulto} numberOfLines={1}>
+              Bulto {item.packageIndex}/{item.packageTotal}
+            </Text>
+          ) : null}
+        </View>
+        {(item.source === 'flex' || item.source === 'interno') && (
+          <View
+            style={[
+              styles.sourcePill,
+              item.source === 'flex' ? styles.sourcePillFlex : styles.sourcePillInterno,
+            ]}
+          >
+            <Text
+              style={[
+                styles.sourcePillText,
+                item.source === 'flex' ? styles.sourcePillTextFlex : styles.sourcePillTextInterno,
+              ]}
+              maxFontSizeMultiplier={1.3}
+            >
+              {item.source === 'flex' ? 'FLEX' : 'INTERNO'}
+            </Text>
+          </View>
+        )}
+        <Ionicons name="ellipsis-vertical" size={14} color={theme.colors.muted} />
+      </Pressable>
+    ),
+    [onRemoveItem, styles, theme.colors.overlay, theme.colors.primary],
+  );
+
+
   if (!storeHydrated) {
     return (
       <ScreenContainer contentContainerStyle={styles.centered}>
@@ -647,54 +701,6 @@ export function ColectaScanScreen({ navigation, route }: Props) {
       </ScreenContainer>
     );
   }
-
-  const renderScannedRow: ListRenderItem<ColectaSessionItem> = useCallback(
-    ({ item, index }) => (
-        <Pressable
-          onLongPress={() => onRemoveItem(item)}
-          delayLongPress={450}
-          android_ripple={{ color: theme.colors.overlay }}
-          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-          accessibilityRole="button"
-          accessibilityHint="Mantené presionado para quitar este paquete de la colecta"
-        >
-          <View style={styles.rowBadge}>
-            <Text style={styles.rowNum}>{index + 1}</Text>
-          </View>
-          <Ionicons name="cube" size={16} color={theme.colors.primary} />
-          <View style={styles.rowTextWrap}>
-            <Text style={styles.rowText} numberOfLines={1}>
-              {formatTrackingDisplay(item.trackingId)}
-            </Text>
-            {item.packageIndex != null && (item.packageTotal ?? 1) > 1 ? (
-              <Text style={styles.rowBulto} numberOfLines={1}>
-                Bulto {item.packageIndex}/{item.packageTotal}
-              </Text>
-            ) : null}
-          </View>
-          {(item.source === 'flex' || item.source === 'interno') && (
-            <View
-              style={[
-                styles.sourcePill,
-                item.source === 'flex' ? styles.sourcePillFlex : styles.sourcePillInterno,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sourcePillText,
-                  item.source === 'flex' ? styles.sourcePillTextFlex : styles.sourcePillTextInterno,
-                ]}
-                maxFontSizeMultiplier={1.3}
-              >
-                {item.source === 'flex' ? 'FLEX' : 'INTERNO'}
-              </Text>
-            </View>
-          )}
-          <Ionicons name="ellipsis-vertical" size={14} color={theme.colors.muted} />
-        </Pressable>
-    ),
-    [onRemoveItem, styles, theme.colors.overlay, theme.colors.primary],
-  );
 
   /*
     "Finalizar colecta" va pegado al agarre de la hoja, no en la columna: con la
